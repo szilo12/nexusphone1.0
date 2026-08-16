@@ -1,0 +1,785 @@
+local instaSchemaReady = false
+
+local INSTA_SCHEMA = {
+    [[CREATE TABLE IF NOT EXISTS `phone_instasnap_users` (
+        `identifier` VARCHAR(64) NOT NULL,
+        `phone_number` VARCHAR(32) NOT NULL,
+        `username` VARCHAR(64) NOT NULL,
+        `name` VARCHAR(96) NOT NULL,
+        `avatar_url` VARCHAR(512) DEFAULT NULL,
+        `bio` TEXT DEFAULT NULL,
+        `verified` TINYINT(1) NOT NULL DEFAULT 0,
+        `is_business` TINYINT(1) NOT NULL DEFAULT 0,
+        `business_category` VARCHAR(64) DEFAULT NULL,
+        `business_hours` VARCHAR(128) DEFAULT NULL,
+        `business_phone` VARCHAR(32) DEFAULT NULL,
+        `followers_count` INT NOT NULL DEFAULT 0,
+        `following_count` INT NOT NULL DEFAULT 0,
+        `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (`identifier`), UNIQUE KEY `idx_username` (`username`), KEY `idx_phone` (`phone_number`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci]],
+    [[CREATE TABLE IF NOT EXISTS `phone_instasnap_posts` (
+        `id` VARCHAR(64) NOT NULL,
+        `author_identifier` VARCHAR(64) NOT NULL,
+        `caption` TEXT NOT NULL,
+        `media_url` VARCHAR(512) NOT NULL,
+        `media_type` ENUM('image','video','reel') NOT NULL DEFAULT 'image',
+        `location_name` VARCHAR(128) DEFAULT NULL,
+        `location_x` FLOAT DEFAULT NULL,
+        `location_y` FLOAT DEFAULT NULL,
+        `is_business_promo` TINYINT(1) NOT NULL DEFAULT 0,
+        `promo_deal` VARCHAR(255) DEFAULT NULL,
+        `likes_count` INT NOT NULL DEFAULT 0,
+        `comments_count` INT NOT NULL DEFAULT 0,
+        `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (`id`), KEY `idx_author` (`author_identifier`), KEY `idx_created` (`created_at`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci]],
+    [[CREATE TABLE IF NOT EXISTS `phone_instasnap_post_likes` (
+        `post_id` VARCHAR(64) NOT NULL, `user_identifier` VARCHAR(64) NOT NULL,
+        `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (`post_id`,`user_identifier`), KEY `idx_user` (`user_identifier`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci]],
+    [[CREATE TABLE IF NOT EXISTS `phone_instasnap_comments` (
+        `id` VARCHAR(64) NOT NULL, `post_id` VARCHAR(64) NOT NULL,
+        `author_identifier` VARCHAR(64) NOT NULL, `comment_text` TEXT NOT NULL,
+        `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (`id`), KEY `idx_post` (`post_id`), KEY `idx_author` (`author_identifier`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci]],
+    [[CREATE TABLE IF NOT EXISTS `phone_instasnap_stories` (
+        `id` VARCHAR(64) NOT NULL, `author_identifier` VARCHAR(64) NOT NULL,
+        `media_url` VARCHAR(512) NOT NULL, `caption` TEXT DEFAULT NULL,
+        `filter_type` VARCHAR(32) NOT NULL DEFAULT 'normal', `location_name` VARCHAR(128) DEFAULT NULL,
+        `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, `expires_at` TIMESTAMP NULL DEFAULT NULL,
+        PRIMARY KEY (`id`), KEY `idx_author` (`author_identifier`), KEY `idx_expires` (`expires_at`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci]],
+    [[CREATE TABLE IF NOT EXISTS `phone_instasnap_lives` (
+        `id` VARCHAR(64) NOT NULL, `streamer_identifier` VARCHAR(64) NOT NULL,
+        `title` VARCHAR(255) NOT NULL, `category` VARCHAR(128) DEFAULT 'Los Santos Vibe',
+        `viewers_count` INT NOT NULL DEFAULT 1, `is_live` TINYINT(1) NOT NULL DEFAULT 1,
+        `started_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, `ended_at` TIMESTAMP NULL DEFAULT NULL,
+        PRIMARY KEY (`id`), KEY `idx_streamer` (`streamer_identifier`), KEY `idx_live` (`is_live`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci]],
+    [[CREATE TABLE IF NOT EXISTS `phone_instasnap_post_meta` (
+        `post_id` VARCHAR(64) NOT NULL, `metadata` LONGTEXT NOT NULL,
+        PRIMARY KEY (`post_id`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci]],
+    [[CREATE TABLE IF NOT EXISTS `phone_instasnap_post_saves` (
+        `post_id` VARCHAR(64) NOT NULL, `user_identifier` VARCHAR(64) NOT NULL,
+        `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (`post_id`,`user_identifier`), KEY `idx_user` (`user_identifier`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci]],
+    [[CREATE TABLE IF NOT EXISTS `phone_instasnap_post_shares` (
+        `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT, `post_id` VARCHAR(64) NOT NULL,
+        `user_identifier` VARCHAR(64) NOT NULL, `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (`id`), KEY `idx_post` (`post_id`), KEY `idx_user` (`user_identifier`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci]],
+    [[CREATE TABLE IF NOT EXISTS `phone_instasnap_follows` (
+        `follower_identifier` VARCHAR(64) NOT NULL, `following_identifier` VARCHAR(64) NOT NULL,
+        `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (`follower_identifier`,`following_identifier`), KEY `idx_following` (`following_identifier`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci]],
+    [[CREATE TABLE IF NOT EXISTS `phone_instasnap_story_likes` (
+        `story_id` VARCHAR(64) NOT NULL, `user_identifier` VARCHAR(64) NOT NULL,
+        `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (`story_id`,`user_identifier`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci]],
+    [[CREATE TABLE IF NOT EXISTS `phone_instasnap_story_views` (
+        `story_id` VARCHAR(64) NOT NULL, `user_identifier` VARCHAR(64) NOT NULL,
+        `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (`story_id`,`user_identifier`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci]],
+    [[CREATE TABLE IF NOT EXISTS `phone_instasnap_live_messages` (
+        `id` VARCHAR(64) NOT NULL, `live_id` VARCHAR(64) NOT NULL,
+        `author_identifier` VARCHAR(64) NOT NULL, `message_text` VARCHAR(500) NOT NULL,
+        `is_tip` TINYINT(1) NOT NULL DEFAULT 0, `tip_amount` INT NOT NULL DEFAULT 0,
+        `tip_gift` VARCHAR(96) DEFAULT NULL, `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (`id`), KEY `idx_live` (`live_id`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci]],
+    [[CREATE TABLE IF NOT EXISTS `phone_instasnap_hashtags` (
+        `tag` VARCHAR(64) NOT NULL, `usage_count` INT NOT NULL DEFAULT 0,
+        `created_by` VARCHAR(64) DEFAULT NULL, `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (`tag`), KEY `idx_usage` (`usage_count`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci]],
+    [[CREATE TABLE IF NOT EXISTS `phone_instasnap_profile_settings` (
+        `identifier` VARCHAR(64) NOT NULL, `profile_completed` TINYINT(1) NOT NULL DEFAULT 0,
+        `anonymous_mode` TINYINT(1) NOT NULL DEFAULT 0, `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        PRIMARY KEY (`identifier`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci]],
+    [[CREATE TABLE IF NOT EXISTS `phone_instasnap_story_meta` (
+        `story_id` VARCHAR(64) NOT NULL, `metadata` LONGTEXT NOT NULL,
+        PRIMARY KEY (`story_id`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci]]
+}
+
+local function instaText(value, maxLength)
+    if type(value) ~= 'string' and type(value) ~= 'number' then return '' end
+    local text = tostring(value):gsub('[%z\1-\8\11\12\14-\31]', '')
+    if #text > maxLength then text = text:sub(1, maxLength) end
+    return text
+end
+
+local function instaId(value)
+    local valueText = instaText(value, 64)
+    return valueText:match('^[%w%-%._:]+$') and valueText or nil
+end
+
+local function instaUrl(value)
+    local url = instaText(value, 512)
+    if url:match('^https?://') then return url end
+    return nil
+end
+
+local function instaBool(value)
+    return value == true or value == 1 or value == '1'
+end
+
+local function instaNumber(value, fallback)
+    local number = tonumber(value)
+    return number or fallback or 0
+end
+
+local function instaDecode(value)
+    if type(value) == 'table' then return value end
+    if type(value) ~= 'string' or value == '' then return {} end
+    local ok, decoded = pcall(json.decode, value)
+    return ok and type(decoded) == 'table' and decoded or {}
+end
+
+local function instaArray(value, sanitizer, maxItems)
+    local output, seen = {}, {}
+    if type(value) ~= 'table' then return output end
+    for _, item in ipairs(value) do
+        local clean = sanitizer(item)
+        if clean and clean ~= '' and not seen[clean] then
+            seen[clean] = true
+            output[#output + 1] = clean
+            if #output >= maxItems then break end
+        end
+    end
+    return output
+end
+
+local function instaRandomId(prefix)
+    return ('%s_%d_%06d'):format(prefix, os.time(), math.random(0, 999999))
+end
+
+local function instaWaitForSchema()
+    for _ = 1, 100 do
+        if instaSchemaReady then return true end
+        Wait(50)
+    end
+    return instaSchemaReady
+end
+
+CreateThread(function()
+    while GetResourceState('oxmysql') ~= 'started' do Wait(250) end
+    local ok, err = pcall(function()
+        for _, statement in ipairs(INSTA_SCHEMA) do
+            MySQL.query.await(statement)
+        end
+        for _, tag in ipairs({ '#LosSantos', '#InstaSnap', '#CarMeet', '#NightDrive', '#CasinoVIP', '#Roleplay', '#LSPD' }) do
+            MySQL.insert.await('INSERT IGNORE INTO `phone_instasnap_hashtags` (`tag`) VALUES (?)', { tag })
+        end
+    end)
+    instaSchemaReady = ok
+    if ok then
+        print('^2[NEXUS PHONE]^7 InstaSnap database ready ✓')
+    else
+        print(('^1[NEXUS PHONE]^7 InstaSnap database error: %s'):format(tostring(err)))
+    end
+end)
+
+local function instaActive(src)
+    if GetActivePhoneDevice then return GetActivePhoneDevice(src) end
+    return activeDevices and activeDevices[src] or nil
+end
+
+local function instaProfileFrom(data)
+    if type(data) ~= 'table' then return {} end
+    if type(data.profile) == 'table' then return data.profile end
+    if type(data.author) == 'table' then return data.author end
+    if type(data.currentUser) == 'table' then return data.currentUser end
+    return {}
+end
+
+local function instaUsername(value, identifier)
+    local username = instaText(value, 42):lower():gsub('%s+', '_'):gsub('[^%w_%.]', '')
+    if username == '' then
+        username = 'nexus_' .. tostring(identifier):gsub('[^%w]', ''):sub(-8)
+    end
+    if #username < 3 then username = username .. '_rp' end
+    return username:sub(1, 42)
+end
+
+local function instaEnsureUser(src, data)
+    local active = instaActive(src)
+    if not active then return nil end
+    local identifier = instaId(active.phoneId)
+    if not identifier then return nil end
+
+    local profile = instaProfileFrom(data)
+    local existing = MySQL.single.await([[
+        SELECT u.`identifier`, u.`username`, COALESCE(s.`profile_completed`, 0) AS profile_completed
+        FROM `phone_instasnap_users` u
+        LEFT JOIN `phone_instasnap_profile_settings` s ON s.identifier = u.identifier
+        WHERE u.`identifier` = ? LIMIT 1
+    ]], { identifier })
+    local username = existing and existing.username or instaUsername(profile.username, identifier)
+
+    if existing and instaBool(existing.profile_completed) then
+        MySQL.update.await('UPDATE `phone_instasnap_users` SET `phone_number` = ? WHERE `identifier` = ?', {
+            instaText(active.phoneNumber, 32), identifier
+        })
+        return identifier
+    end
+
+    if not existing then
+        local collision = MySQL.single.await('SELECT `identifier` FROM `phone_instasnap_users` WHERE `username` = ? LIMIT 1', { username })
+        if collision and collision.identifier ~= identifier then
+            username = (username:sub(1, 32) .. '_' .. identifier:gsub('[^%w]', ''):sub(-7)):sub(1, 42)
+        end
+    end
+
+    local name = instaText(profile.name or profile.displayName, 96)
+    if name == '' then name = username end
+    local avatar = instaUrl(profile.avatar or profile.avatarUrl) or 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=400'
+    local bio = instaText(profile.bio, 1000)
+    local category = instaText(profile.businessCategory, 64)
+    local hours = instaText(profile.businessHours, 128)
+    local businessPhone = instaText(profile.phone, 32)
+
+    MySQL.prepare.await([[
+        INSERT INTO `phone_instasnap_users`
+            (`identifier`,`phone_number`,`username`,`name`,`avatar_url`,`bio`,`is_business`,`business_category`,`business_hours`,`business_phone`)
+        VALUES (?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''))
+        ON DUPLICATE KEY UPDATE
+            `phone_number` = VALUES(`phone_number`), `name` = VALUES(`name`),
+            `avatar_url` = VALUES(`avatar_url`), `bio` = VALUES(`bio`),
+            `is_business` = VALUES(`is_business`), `business_category` = VALUES(`business_category`),
+            `business_hours` = VALUES(`business_hours`), `business_phone` = VALUES(`business_phone`)
+    ]], {
+        identifier, instaText(active.phoneNumber, 32), username, name, avatar, bio,
+        instaBool(profile.isBusiness) and 1 or 0, category, hours, businessPhone
+    })
+    MySQL.insert.await('INSERT IGNORE INTO `phone_instasnap_profile_settings` (`identifier`) VALUES (?)', { identifier })
+    return identifier
+end
+
+local function instaUserFromRow(row)
+    if not row then return nil end
+    return {
+        id = tostring(row.identifier), username = row.username, handle = '@' .. tostring(row.username),
+        name = row.name, avatar = row.avatar_url, bio = row.bio or '',
+        verified = instaBool(row.verified), isBusiness = instaBool(row.is_business),
+        businessCategory = row.business_category, businessHours = row.business_hours,
+        phone = row.business_phone or row.phone_number,
+        followersCount = instaNumber(row.followers_count), followingCount = instaNumber(row.following_count),
+        postsCount = instaNumber(row.posts_count), isFollowing = instaBool(row.is_following),
+        profileComplete = instaBool(row.profile_completed), anonymousMode = instaBool(row.anonymous_mode)
+    }
+end
+
+local function instaLoadFeed(src, profileData)
+    if not instaWaitForSchema() then
+        TriggerClientEvent('nexus-phone:instasnap:error', src, 'Az InstaSnap adatbázis nem érhető el.')
+        return
+    end
+
+    local viewer = instaEnsureUser(src, profileData or {})
+    if not viewer then
+        TriggerClientEvent('nexus-phone:instasnap:error', src, 'Nincs aktív telefon az InstaSnap megnyitásához.')
+        return
+    end
+
+    local userRows = MySQL.query.await([[
+        SELECT u.*, COALESCE(ps.profile_completed, 0) AS profile_completed,
+            COALESCE(ps.anonymous_mode, 0) AS anonymous_mode,
+            (SELECT COUNT(*) FROM `phone_instasnap_posts` p WHERE p.author_identifier = u.identifier) AS posts_count,
+            EXISTS(SELECT 1 FROM `phone_instasnap_follows` f WHERE f.follower_identifier = ? AND f.following_identifier = u.identifier) AS is_following
+        FROM `phone_instasnap_users` u
+        LEFT JOIN `phone_instasnap_profile_settings` ps ON ps.identifier = u.identifier
+        ORDER BY u.verified DESC, u.followers_count DESC, u.created_at DESC LIMIT 250
+    ]], { viewer }) or {}
+
+    local users, userMap = {}, {}
+    for _, row in ipairs(userRows) do
+        local user = instaUserFromRow(row)
+        users[#users + 1] = user
+        userMap[user.id] = user
+    end
+
+    local postRows = MySQL.query.await([[
+        SELECT p.*, m.metadata,
+            DATE_FORMAT(p.created_at, '%Y.%m.%d. %H:%i') AS created_at_text,
+            EXISTS(SELECT 1 FROM `phone_instasnap_post_likes` l WHERE l.post_id = p.id AND l.user_identifier = ?) AS is_liked,
+            EXISTS(SELECT 1 FROM `phone_instasnap_post_saves` s WHERE s.post_id = p.id AND s.user_identifier = ?) AS is_saved,
+            (SELECT COUNT(*) FROM `phone_instasnap_post_saves` s2 WHERE s2.post_id = p.id) AS saves_count,
+            (SELECT COUNT(*) FROM `phone_instasnap_post_shares` sh WHERE sh.post_id = p.id) AS shares_count
+        FROM `phone_instasnap_posts` p
+        LEFT JOIN `phone_instasnap_post_meta` m ON m.post_id = p.id
+        ORDER BY p.created_at DESC LIMIT 80
+    ]], { viewer, viewer }) or {}
+
+    local posts, postMap = {}, {}
+    for _, row in ipairs(postRows) do
+        local meta = instaDecode(row.metadata)
+        local mediaUrls = instaArray(meta.mediaUrls, instaUrl, 5)
+        if #mediaUrls == 0 then mediaUrls = { row.media_url } end
+        local taggedPeople = {}
+        for _, taggedId in ipairs(instaArray(meta.taggedUserIds, instaId, 20)) do
+            if userMap[taggedId] then taggedPeople[#taggedPeople + 1] = userMap[taggedId] end
+        end
+        local action = type(meta.businessAction) == 'table' and meta.businessAction or nil
+        if not action and instaBool(row.is_business_promo) then
+            action = { type = 'promo', label = 'Ajánlat megnyitása', deal = row.promo_deal }
+        end
+        local template = meta.template == 'advertisement' and 'advertisement' or 'standard'
+        local mediaType = meta.mediaType or row.media_type
+        if #mediaUrls > 1 then mediaType = 'carousel' end
+        local isAnonymous = instaBool(meta.anonymous)
+        local publicAuthor = userMap[tostring(row.author_identifier)]
+        if isAnonymous then
+            publicAuthor = {
+                id = 'instasnap_dark', username = 'dark', handle = '@dark', name = 'Dark', avatar = '',
+                bio = 'Névtelen InstaSnap-bejegyzés', verified = false, isBusiness = false,
+                followersCount = 0, followingCount = 0, postsCount = 0, isFollowing = false
+            }
+        end
+        local post = {
+            id = tostring(row.id), author = publicAuthor, ownerId = tostring(row.author_identifier), anonymous = isAnonymous,
+            mediaType = mediaType, mediaUrls = mediaUrls, coverUrl = meta.coverUrl,
+            caption = row.caption or '', tags = instaArray(meta.tags, function(v) return instaText(v, 64) end, 30),
+            taggedPeople = taggedPeople, postTemplate = template, isAdvertisement = template == 'advertisement',
+            advertisement = type(meta.advertisement) == 'table' and meta.advertisement or nil,
+            location = row.location_name and { name = row.location_name, x = row.location_x, y = row.location_y } or nil,
+            timestamp = row.created_at_text or 'Most', likesCount = instaNumber(row.likes_count),
+            isLiked = instaBool(row.is_liked), commentsCount = instaNumber(row.comments_count), comments = {},
+            isSaved = instaBool(row.is_saved), savesCount = instaNumber(row.saves_count),
+            sharesCount = instaNumber(row.shares_count), audioTitle = meta.audioTitle, audioArtist = meta.audioArtist,
+            businessAction = action
+        }
+        if post.author then
+            posts[#posts + 1] = post
+            postMap[post.id] = post
+        end
+    end
+
+    local commentRows = MySQL.query.await([[
+        SELECT c.*, DATE_FORMAT(c.created_at, '%Y.%m.%d. %H:%i') AS created_at_text
+        FROM `phone_instasnap_comments` c ORDER BY c.created_at ASC LIMIT 600
+    ]]) or {}
+    for _, row in ipairs(commentRows) do
+        local post = postMap[tostring(row.post_id)]
+        local author = userMap[tostring(row.author_identifier)]
+        if post and author then
+            post.comments[#post.comments + 1] = {
+                id = tostring(row.id), author = author, text = row.comment_text,
+                timestamp = row.created_at_text or 'Most', likesCount = 0, isLiked = false
+            }
+        end
+    end
+
+    local storyRows = MySQL.query.await([[
+        SELECT s.*, sm.metadata, UNIX_TIMESTAMP(s.created_at) * 1000 AS created_at_ms,
+            UNIX_TIMESTAMP(s.expires_at) * 1000 AS expires_at_ms,
+            EXISTS(SELECT 1 FROM `phone_instasnap_story_likes` l WHERE l.story_id = s.id AND l.user_identifier = ?) AS is_liked,
+            EXISTS(SELECT 1 FROM `phone_instasnap_story_views` v WHERE v.story_id = s.id AND v.user_identifier = ?) AS is_viewed,
+            (SELECT COUNT(*) FROM `phone_instasnap_story_views` v2 WHERE v2.story_id = s.id) AS views_count
+        FROM `phone_instasnap_stories` s
+        LEFT JOIN `phone_instasnap_story_meta` sm ON sm.story_id = s.id
+        WHERE s.expires_at IS NULL OR s.expires_at > NOW()
+        ORDER BY s.created_at DESC LIMIT 100
+    ]], { viewer, viewer }) or {}
+    local stories = {}
+    for _, row in ipairs(storyRows) do
+        local storyMeta = instaDecode(row.metadata)
+        local isAnonymous = instaBool(storyMeta.anonymous)
+        local author = userMap[tostring(row.author_identifier)]
+        if isAnonymous then
+            author = {
+                id = 'instasnap_dark', username = 'dark', handle = '@dark', name = 'Dark', avatar = '',
+                bio = 'Névtelen InstaSnap-sztori', verified = false, isBusiness = false,
+                followersCount = 0, followingCount = 0, postsCount = 0, isFollowing = false
+            }
+        end
+        if author then
+            stories[#stories + 1] = {
+                id = tostring(row.id), userId = isAnonymous and 'instasnap_dark' or tostring(row.author_identifier),
+                ownerId = tostring(row.author_identifier), anonymous = isAnonymous, author = author,
+                mediaUrl = row.media_url, mediaType = 'image', filter = row.filter_type or 'normal',
+                caption = row.caption, location = row.location_name,
+                createdAt = instaNumber(row.created_at_ms, os.time() * 1000),
+                expiresAt = instaNumber(row.expires_at_ms, (os.time() + 86400) * 1000),
+                viewsCount = instaNumber(row.views_count), isLiked = instaBool(row.is_liked), isViewed = instaBool(row.is_viewed)
+            }
+        end
+    end
+
+    local liveRows = MySQL.query.await([[
+        SELECT l.*, DATE_FORMAT(l.started_at, '%Y.%m.%d. %H:%i') AS started_at_text,
+            COALESCE((SELECT SUM(m.tip_amount) FROM `phone_instasnap_live_messages` m WHERE m.live_id = l.id AND m.is_tip = 1), 0) AS total_tips
+        FROM `phone_instasnap_lives` l WHERE l.is_live = 1 ORDER BY l.started_at DESC LIMIT 30
+    ]]) or {}
+    local lives, liveMap = {}, {}
+    for _, row in ipairs(liveRows) do
+        local streamer = userMap[tostring(row.streamer_identifier)]
+        if streamer then
+            local live = {
+                id = tostring(row.id), streamer = streamer, title = row.title, category = row.category,
+                viewersCount = instaNumber(row.viewers_count, 1), isLive = true, chatMessages = {},
+                totalTips = instaNumber(row.total_tips), startedAt = row.started_at_text or 'Most'
+            }
+            lives[#lives + 1] = live
+            liveMap[live.id] = live
+        end
+    end
+
+    local hashtagRows = MySQL.query.await([[
+        SELECT `tag` FROM `phone_instasnap_hashtags` ORDER BY `usage_count` DESC, `created_at` DESC LIMIT 80
+    ]]) or {}
+    local hashtags = {}
+    for _, row in ipairs(hashtagRows) do hashtags[#hashtags + 1] = row.tag end
+
+    local messageRows = MySQL.query.await([[
+        SELECT m.*, DATE_FORMAT(m.created_at, '%H:%i') AS created_at_text
+        FROM `phone_instasnap_live_messages` m ORDER BY m.created_at ASC LIMIT 500
+    ]]) or {}
+    for _, row in ipairs(messageRows) do
+        local live = liveMap[tostring(row.live_id)]
+        local author = userMap[tostring(row.author_identifier)]
+        if live and author then
+            live.chatMessages[#live.chatMessages + 1] = {
+                id = tostring(row.id), user = author, text = row.message_text,
+                timestamp = row.created_at_text or 'Most', isTip = instaBool(row.is_tip),
+                tipAmount = instaNumber(row.tip_amount), tipGift = row.tip_gift
+            }
+        end
+    end
+
+    TriggerClientEvent('nexus-phone:instasnap:feed', src, {
+        posts = posts, stories = stories, lives = lives, users = users, hashtags = hashtags,
+        currentUser = userMap[viewer], phoneId = viewer
+    })
+end
+
+local function instaBroadcastChanged(reason)
+    for playerSrc in pairs(activeDevices or {}) do
+        TriggerClientEvent('nexus-phone:instasnap:changed', playerSrc, { reason = reason })
+    end
+end
+
+local function instaRun(src, data, callback)
+    if not instaWaitForSchema() then
+        TriggerClientEvent('nexus-phone:instasnap:error', src, 'Az InstaSnap adatbázis nem indult el.')
+        return
+    end
+    local ok, err = pcall(function()
+        local identifier = instaEnsureUser(src, data or {})
+        if not identifier then error('Nincs aktív telefon.') end
+        callback(identifier)
+    end)
+    if not ok then
+        print(('^1[NEXUS PHONE]^7 InstaSnap action failed for %s: %s'):format(tostring(src), tostring(err)))
+        TriggerClientEvent('nexus-phone:instasnap:error', src, 'Az InstaSnap művelet nem sikerült.')
+    end
+end
+
+RegisterNetEvent('nexus-phone:instasnap:getFeed', function(data)
+    local src = source
+    local ok, err = pcall(instaLoadFeed, src, data or {})
+    if not ok then
+        print(('^1[NEXUS PHONE]^7 InstaSnap feed failed for %s: %s'):format(tostring(src), tostring(err)))
+        TriggerClientEvent('nexus-phone:instasnap:error', src, 'A hírfolyam betöltése nem sikerült.')
+    end
+end)
+
+RegisterNetEvent('nexus-phone:instasnap:createPost', function(data)
+    local src = source
+    instaRun(src, data, function(identifier)
+        local mediaUrls = instaArray(data.mediaUrls, instaUrl, 5)
+        local singleMedia = instaUrl(data.mediaUrl or data.media_url)
+        if #mediaUrls == 0 and singleMedia then mediaUrls = { singleMedia } end
+        if #mediaUrls == 0 then error('Érvénytelen média URL.') end
+
+        local postId = instaRandomId('post')
+        local caption = instaText(data.caption, 2200)
+        local mediaType = data.mediaType == 'reel' and 'reel' or (data.mediaType == 'video' and 'video' or 'image')
+        local location = type(data.location) == 'table' and data.location or {}
+        local locationName = instaText(data.locationName or location.name, 128)
+        local businessAction = type(data.businessAction) == 'table' and data.businessAction or nil
+        local template = data.postTemplate == 'advertisement' or instaBool(data.isAdvertisement) or instaBool(data.isBusinessPromo)
+        local promoDeal = instaText(data.promoDeal or (businessAction and businessAction.deal), 255)
+        local tags = instaArray(data.tags, function(value)
+            local tag = instaText(value, 64):gsub('%s+', '')
+            if tag ~= '' and tag:sub(1, 1) ~= '#' then tag = '#' .. tag end
+            return tag
+        end, 30)
+        local taggedIds = instaArray(data.taggedUserIds, instaId, 20)
+        local anonymousMode = MySQL.scalar.await('SELECT `anonymous_mode` FROM `phone_instasnap_profile_settings` WHERE `identifier` = ? LIMIT 1', { identifier })
+        local cleanAction = nil
+        if businessAction then
+            local actionType = ({ gps = true, call = true, menu = true, promo = true })[businessAction.type] and businessAction.type or 'promo'
+            local coords = type(businessAction.coords) == 'table' and {
+                x = instaNumber(businessAction.coords.x), y = instaNumber(businessAction.coords.y)
+            } or nil
+            cleanAction = {
+                type = actionType, label = instaText(businessAction.label, 80),
+                deal = instaText(businessAction.deal, 255), coords = coords,
+                phone = instaText(businessAction.phone, 32)
+            }
+        elseif template then
+            cleanAction = { type = 'promo', label = 'Ajánlat megnyitása', deal = promoDeal }
+        end
+
+        local meta = {
+            mediaUrls = mediaUrls, mediaType = #mediaUrls > 1 and 'carousel' or mediaType,
+            tags = tags, taggedUserIds = taggedIds,
+            anonymous = instaBool(anonymousMode),
+            template = template and 'advertisement' or 'standard',
+            advertisement = type(data.advertisement) == 'table' and {
+                headline = instaText(data.advertisement.headline, 120),
+                description = instaText(data.advertisement.description, 300),
+                sponsorLabel = instaText(data.advertisement.sponsorLabel, 64)
+            } or nil,
+            businessAction = cleanAction,
+            audioTitle = instaText(data.audioTitle, 128), audioArtist = instaText(data.audioArtist, 96)
+        }
+
+        MySQL.insert.await([[
+            INSERT INTO `phone_instasnap_posts`
+                (`id`,`author_identifier`,`caption`,`media_url`,`media_type`,`location_name`,`location_x`,`location_y`,`is_business_promo`,`promo_deal`)
+            VALUES (?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, NULLIF(?, ''))
+        ]], {
+            postId, identifier, caption, mediaUrls[1], mediaType, locationName,
+            tonumber(location.x) or 0, tonumber(location.y) or 0, template and 1 or 0, promoDeal
+        })
+        MySQL.insert.await('INSERT INTO `phone_instasnap_post_meta` (`post_id`,`metadata`) VALUES (?, ?)', { postId, json.encode(meta) })
+        for _, tag in ipairs(tags) do
+            MySQL.prepare.await([[
+                INSERT INTO `phone_instasnap_hashtags` (`tag`,`usage_count`,`created_by`) VALUES (?, 1, ?)
+                ON DUPLICATE KEY UPDATE `usage_count` = `usage_count` + 1
+            ]], { tag, identifier })
+        end
+        instaBroadcastChanged('post-created')
+        TriggerClientEvent('nexus-phone:notification', -1, {
+            appId = 'instasnap', title = template and 'Új InstaSnap hirdetés' or 'Új InstaSnap poszt',
+            body = 'Új tartalom jelent meg a hírfolyamban.', time = os.date('%H:%M')
+        })
+    end)
+end)
+
+RegisterNetEvent('nexus-phone:instasnap:saveHashtag', function(data)
+    local src = source
+    instaRun(src, data, function(identifier)
+        local tag = instaText(data.tag, 64):gsub('%s+', ''):gsub('^#+', '')
+        if tag == '' then return end
+        tag = '#' .. tag
+        MySQL.insert.await('INSERT IGNORE INTO `phone_instasnap_hashtags` (`tag`,`created_by`) VALUES (?, ?)', { tag, identifier })
+        TriggerClientEvent('nexus-phone:instasnap:changed', src, { reason = 'hashtag-saved' })
+    end)
+end)
+
+RegisterNetEvent('nexus-phone:instasnap:saveProfile', function(data)
+    local src = source
+    instaRun(src, data, function(identifier)
+        local username = instaUsername(data.username, identifier)
+        local name = instaText(data.name, 96)
+        local avatar = instaUrl(data.avatar or data.avatarUrl)
+        local bio = instaText(data.bio, 1000)
+        if #username < 3 or name == '' or not avatar then error('Hiányos profiladatok.') end
+
+        local collision = MySQL.single.await('SELECT `identifier` FROM `phone_instasnap_users` WHERE `username` = ? AND `identifier` <> ? LIMIT 1', { username, identifier })
+        if collision then
+            TriggerClientEvent('nexus-phone:instasnap:error', src, 'Ez a felhasználónév már foglalt.')
+            TriggerClientEvent('nexus-phone:instasnap:changed', src, { reason = 'profile-rejected' })
+            return
+        end
+
+        MySQL.update.await([[
+            UPDATE `phone_instasnap_users`
+            SET `username` = ?, `name` = ?, `avatar_url` = ?, `bio` = ?, `is_business` = ?
+            WHERE `identifier` = ?
+        ]], { username, name, avatar, bio, instaBool(data.isBusiness) and 1 or 0, identifier })
+        MySQL.prepare.await([[
+            INSERT INTO `phone_instasnap_profile_settings` (`identifier`,`profile_completed`,`anonymous_mode`)
+            VALUES (?, 1, ?)
+            ON DUPLICATE KEY UPDATE `profile_completed` = 1, `anonymous_mode` = VALUES(`anonymous_mode`)
+        ]], { identifier, instaBool(data.anonymousMode) and 1 or 0 })
+        instaBroadcastChanged('profile-saved')
+    end)
+end)
+
+RegisterNetEvent('nexus-phone:instasnap:toggleLike', function(data)
+    local src = source
+    instaRun(src, data, function(identifier)
+        local postId = instaId(data.postId)
+        if not postId then error('Érvénytelen poszt.') end
+        local exists = MySQL.scalar.await('SELECT 1 FROM `phone_instasnap_post_likes` WHERE `post_id` = ? AND `user_identifier` = ? LIMIT 1', { postId, identifier })
+        if exists then
+            MySQL.update.await('DELETE FROM `phone_instasnap_post_likes` WHERE `post_id` = ? AND `user_identifier` = ?', { postId, identifier })
+        else
+            MySQL.insert.await('INSERT IGNORE INTO `phone_instasnap_post_likes` (`post_id`,`user_identifier`) VALUES (?, ?)', { postId, identifier })
+        end
+        MySQL.update.await('UPDATE `phone_instasnap_posts` SET `likes_count` = (SELECT COUNT(*) FROM `phone_instasnap_post_likes` l WHERE l.post_id = ?) WHERE `id` = ?', { postId, postId })
+        instaBroadcastChanged('post-liked')
+    end)
+end)
+
+RegisterNetEvent('nexus-phone:instasnap:toggleSave', function(data)
+    local src = source
+    instaRun(src, data, function(identifier)
+        local postId = instaId(data.postId)
+        if not postId then error('Érvénytelen poszt.') end
+        local exists = MySQL.scalar.await('SELECT 1 FROM `phone_instasnap_post_saves` WHERE `post_id` = ? AND `user_identifier` = ? LIMIT 1', { postId, identifier })
+        if exists then
+            MySQL.update.await('DELETE FROM `phone_instasnap_post_saves` WHERE `post_id` = ? AND `user_identifier` = ?', { postId, identifier })
+        else
+            MySQL.insert.await('INSERT IGNORE INTO `phone_instasnap_post_saves` (`post_id`,`user_identifier`) VALUES (?, ?)', { postId, identifier })
+        end
+        TriggerClientEvent('nexus-phone:instasnap:changed', src, { reason = 'post-saved' })
+    end)
+end)
+
+RegisterNetEvent('nexus-phone:instasnap:addComment', function(data)
+    local src = source
+    instaRun(src, data, function(identifier)
+        local postId, text = instaId(data.postId), instaText(data.text, 500)
+        if not postId or text == '' then error('Érvénytelen hozzászólás.') end
+        MySQL.insert.await('INSERT INTO `phone_instasnap_comments` (`id`,`post_id`,`author_identifier`,`comment_text`) VALUES (?, ?, ?, ?)', {
+            instaRandomId('comment'), postId, identifier, text
+        })
+        MySQL.update.await('UPDATE `phone_instasnap_posts` SET `comments_count` = (SELECT COUNT(*) FROM `phone_instasnap_comments` c WHERE c.post_id = ?) WHERE `id` = ?', { postId, postId })
+        instaBroadcastChanged('comment-added')
+    end)
+end)
+
+RegisterNetEvent('nexus-phone:instasnap:toggleFollow', function(data)
+    local src = source
+    instaRun(src, data, function(identifier)
+        local target = instaId(data.userId)
+        if not target or target == identifier then return end
+        local exists = MySQL.scalar.await('SELECT 1 FROM `phone_instasnap_follows` WHERE `follower_identifier` = ? AND `following_identifier` = ? LIMIT 1', { identifier, target })
+        if exists then
+            MySQL.update.await('DELETE FROM `phone_instasnap_follows` WHERE `follower_identifier` = ? AND `following_identifier` = ?', { identifier, target })
+        else
+            MySQL.insert.await('INSERT IGNORE INTO `phone_instasnap_follows` (`follower_identifier`,`following_identifier`) VALUES (?, ?)', { identifier, target })
+        end
+        MySQL.update.await('UPDATE `phone_instasnap_users` SET `following_count` = (SELECT COUNT(*) FROM `phone_instasnap_follows` f WHERE f.follower_identifier = ?) WHERE `identifier` = ?', { identifier, identifier })
+        MySQL.update.await('UPDATE `phone_instasnap_users` SET `followers_count` = (SELECT COUNT(*) FROM `phone_instasnap_follows` f WHERE f.following_identifier = ?) WHERE `identifier` = ?', { target, target })
+        instaBroadcastChanged('follow-changed')
+    end)
+end)
+
+RegisterNetEvent('nexus-phone:instasnap:sharePost', function(data)
+    local src = source
+    instaRun(src, data, function(identifier)
+        local postId = instaId(data.postId)
+        if not postId then error('Érvénytelen poszt.') end
+        MySQL.insert.await('INSERT INTO `phone_instasnap_post_shares` (`post_id`,`user_identifier`) VALUES (?, ?)', { postId, identifier })
+        instaBroadcastChanged('post-shared')
+    end)
+end)
+
+RegisterNetEvent('nexus-phone:instasnap:createStory', function(data)
+    local src = source
+    instaRun(src, data, function(identifier)
+        local mediaUrl = instaUrl(data.mediaUrl)
+        if not mediaUrl then error('Érvénytelen sztori média.') end
+        local storyId = instaRandomId('story')
+        local anonymousMode = MySQL.scalar.await('SELECT `anonymous_mode` FROM `phone_instasnap_profile_settings` WHERE `identifier` = ? LIMIT 1', { identifier })
+        MySQL.insert.await([[
+            INSERT INTO `phone_instasnap_stories`
+                (`id`,`author_identifier`,`media_url`,`caption`,`filter_type`,`location_name`,`expires_at`)
+            VALUES (?, ?, ?, NULLIF(?, ''), ?, NULLIF(?, ''), DATE_ADD(NOW(), INTERVAL 24 HOUR))
+        ]], {
+            storyId, identifier, mediaUrl, instaText(data.caption, 500),
+            instaText(data.filter, 32) ~= '' and instaText(data.filter, 32) or 'normal', instaText(data.location, 128)
+        })
+        MySQL.insert.await('INSERT INTO `phone_instasnap_story_meta` (`story_id`,`metadata`) VALUES (?, ?)', {
+            storyId, json.encode({ anonymous = instaBool(anonymousMode) })
+        })
+        instaBroadcastChanged('story-created')
+    end)
+end)
+
+RegisterNetEvent('nexus-phone:instasnap:toggleStoryLike', function(data)
+    local src = source
+    instaRun(src, data, function(identifier)
+        local storyId = instaId(data.storyId)
+        if not storyId then return end
+        local exists = MySQL.scalar.await('SELECT 1 FROM `phone_instasnap_story_likes` WHERE `story_id` = ? AND `user_identifier` = ? LIMIT 1', { storyId, identifier })
+        if exists then
+            MySQL.update.await('DELETE FROM `phone_instasnap_story_likes` WHERE `story_id` = ? AND `user_identifier` = ?', { storyId, identifier })
+        else
+            MySQL.insert.await('INSERT IGNORE INTO `phone_instasnap_story_likes` (`story_id`,`user_identifier`) VALUES (?, ?)', { storyId, identifier })
+        end
+        TriggerClientEvent('nexus-phone:instasnap:changed', src, { reason = 'story-liked' })
+    end)
+end)
+
+RegisterNetEvent('nexus-phone:instasnap:viewStory', function(data)
+    local src = source
+    instaRun(src, data, function(identifier)
+        local storyId = instaId(data.storyId)
+        if storyId then
+            MySQL.insert.await('INSERT IGNORE INTO `phone_instasnap_story_views` (`story_id`,`user_identifier`) VALUES (?, ?)', { storyId, identifier })
+        end
+    end)
+end)
+
+RegisterNetEvent('nexus-phone:instasnap:startLive', function(data)
+    local src = source
+    instaRun(src, data, function(identifier)
+        MySQL.update.await('UPDATE `phone_instasnap_lives` SET `is_live` = 0, `ended_at` = NOW() WHERE `streamer_identifier` = ? AND `is_live` = 1', { identifier })
+        MySQL.insert.await('INSERT INTO `phone_instasnap_lives` (`id`,`streamer_identifier`,`title`,`category`) VALUES (?, ?, ?, ?)', {
+            instaRandomId('live'), identifier, instaText(data.title, 255), instaText(data.category, 128)
+        })
+        instaBroadcastChanged('live-started')
+    end)
+end)
+
+RegisterNetEvent('nexus-phone:instasnap:endLive', function(data)
+    local src = source
+    instaRun(src, data, function(identifier)
+        local liveId = instaId(data.liveId)
+        if not liveId then return end
+        MySQL.update.await('UPDATE `phone_instasnap_lives` SET `is_live` = 0, `ended_at` = NOW() WHERE `id` = ? AND `streamer_identifier` = ?', { liveId, identifier })
+        instaBroadcastChanged('live-ended')
+    end)
+end)
+
+RegisterNetEvent('nexus-phone:instasnap:joinLive', function(data)
+    local src = source
+    instaRun(src, data, function()
+        local liveId = instaId(data.liveId)
+        if liveId then MySQL.update.await('UPDATE `phone_instasnap_lives` SET `viewers_count` = `viewers_count` + 1 WHERE `id` = ? AND `is_live` = 1', { liveId }) end
+    end)
+end)
+
+RegisterNetEvent('nexus-phone:instasnap:liveComment', function(data)
+    local src = source
+    instaRun(src, data, function(identifier)
+        local liveId, message = instaId(data.liveId), instaText(data.message, 500)
+        if not liveId or message == '' then return end
+        MySQL.insert.await('INSERT INTO `phone_instasnap_live_messages` (`id`,`live_id`,`author_identifier`,`message_text`) VALUES (?, ?, ?, ?)', {
+            instaRandomId('live_message'), liveId, identifier, message
+        })
+        instaBroadcastChanged('live-comment')
+    end)
+end)
+
+RegisterNetEvent('nexus-phone:instasnap:sendTip', function(data)
+    local src = source
+    instaRun(src, data, function(identifier)
+        local liveId = instaId(data.liveId)
+        local amount = math.max(0, math.min(1000000, math.floor(instaNumber(data.amount))))
+        if not liveId or amount <= 0 then return end
+        local gift = instaText(data.giftName, 96)
+        MySQL.insert.await([[
+            INSERT INTO `phone_instasnap_live_messages`
+                (`id`,`live_id`,`author_identifier`,`message_text`,`is_tip`,`tip_amount`,`tip_gift`)
+            VALUES (?, ?, ?, ?, 1, ?, NULLIF(?, ''))
+        ]], { instaRandomId('live_tip'), liveId, identifier, 'Ajándékot küldött: ' .. gift, amount, gift })
+        instaBroadcastChanged('live-tip')
+    end)
+end)

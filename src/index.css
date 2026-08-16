@@ -1,0 +1,464 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-app-green: var(--app-green);
+  --color-app-blue: var(--app-blue);
+  --color-app-red: var(--app-red);
+  --color-app-orange: var(--app-orange);
+  --color-app-ink: var(--app-ink);
+  --color-app-sky: var(--app-sky);
+  --color-phone-bezel: var(--phone-bezel);
+  --color-glass: var(--glass);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+  --radius-3xl: calc(var(--radius) + 12px);
+  --radius-4xl: calc(var(--radius) + 16px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-ring-offset-background: var(--background);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+}
+
+/*
+ * FiveM CEF fallback palette.
+ * Older CEF versions ignore OKLCH declarations. These sRGB values are the
+ * exact sRGB equivalents, so the phone frame and UI remain visible there.
+ * Modern browsers override them with the OKLCH palette in the next block.
+ */
+:root {
+  --background: rgb(235 243 249);
+  --app-green: rgb(67 194 81);
+  --app-blue: rgb(33 123 244);
+  --app-red: rgb(226 53 50);
+  --app-orange: rgb(236 124 14);
+  --app-ink: rgb(40 46 56);
+  --app-sky: rgb(55 168 236);
+  --phone-bezel: rgb(24 27 30);
+  --rail-titanium: rgb(131 134 139);
+  --rail-titanium-hi: rgb(207 209 213);
+  --rail-titanium-lo: rgb(74 77 82);
+  --rail-graphite: rgb(49 51 54);
+  --rail-graphite-hi: rgb(111 114 117);
+  --rail-graphite-lo: rgb(16 18 20);
+  --glass: rgb(255 255 255 / 72%);
+  --shadow-icon: 0 6px 14px -6px rgb(47 76 113 / 45%);
+  --shadow-phone: 0 40px 80px -30px rgb(28 45 68 / 55%);
+  --foreground: rgb(2 6 24);
+  --card: rgb(255 255 255);
+  --card-foreground: rgb(2 6 24);
+  --popover: rgb(255 255 255);
+  --popover-foreground: rgb(2 6 24);
+  --primary: rgb(15 23 43);
+  --primary-foreground: rgb(248 250 252);
+  --secondary: rgb(241 245 249);
+  --secondary-foreground: rgb(15 23 43);
+  --muted: rgb(241 245 249);
+  --muted-foreground: rgb(98 116 142);
+  --accent: rgb(241 245 249);
+  --accent-foreground: rgb(15 23 43);
+  --destructive: rgb(231 0 11);
+  --destructive-foreground: rgb(248 250 252);
+  --border: rgb(226 232 240);
+  --input: rgb(226 232 240);
+  --ring: rgb(144 161 185);
+  --chart-1: rgb(245 73 0);
+  --chart-2: rgb(0 150 137);
+  --chart-3: rgb(16 78 100);
+  --chart-4: rgb(255 185 0);
+  --chart-5: rgb(254 154 0);
+  --sidebar: rgb(248 250 252);
+  --sidebar-foreground: rgb(2 6 24);
+  --sidebar-primary: rgb(15 23 43);
+  --sidebar-primary-foreground: rgb(248 250 252);
+  --sidebar-accent: rgb(241 245 249);
+  --sidebar-accent-foreground: rgb(15 23 43);
+  --sidebar-border: rgb(226 232 240);
+  --sidebar-ring: rgb(144 161 185);
+}
+
+:root {
+  --radius: 0.625rem;
+  --background: oklch(0.96 0.012 240);
+  --app-green: oklch(0.72 0.19 145);
+  --app-blue: oklch(0.6 0.2 258);
+  --app-red: oklch(0.6 0.21 27);
+  --app-orange: oklch(0.7 0.17 55);
+  --app-ink: oklch(0.3 0.02 260);
+  --app-sky: oklch(0.7 0.14 240);
+  --phone-bezel: oklch(0.22 0.008 260);
+  --rail-titanium: oklch(0.62 0.008 260);
+  --rail-titanium-hi: oklch(0.86 0.006 260);
+  --rail-titanium-lo: oklch(0.42 0.008 260);
+  --rail-graphite: oklch(0.32 0.006 260);
+  --rail-graphite-hi: oklch(0.55 0.006 260);
+  --rail-graphite-lo: oklch(0.18 0.006 260);
+  --glass: oklch(1 0 0 / 72%);
+  --shadow-icon: 0 6px 14px -6px oklch(0.4 0.06 260 / 45%);
+  --shadow-phone: 0 40px 80px -30px oklch(0.3 0.04 260 / 55%);
+  --foreground: oklch(0.129 0.042 264.695);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.129 0.042 264.695);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.129 0.042 264.695);
+  --primary: oklch(0.208 0.042 265.755);
+  --primary-foreground: oklch(0.984 0.003 247.858);
+  --secondary: oklch(0.968 0.007 247.896);
+  --secondary-foreground: oklch(0.208 0.042 265.755);
+  --muted: oklch(0.968 0.007 247.896);
+  --muted-foreground: oklch(0.554 0.046 257.417);
+  --accent: oklch(0.968 0.007 247.896);
+  --accent-foreground: oklch(0.208 0.042 265.755);
+  --destructive: oklch(0.577 0.245 27.325);
+  --destructive-foreground: oklch(0.984 0.003 247.858);
+  --border: oklch(0.929 0.013 255.508);
+  --input: oklch(0.929 0.013 255.508);
+  --ring: oklch(0.704 0.04 256.788);
+  --chart-1: oklch(0.646 0.222 41.116);
+  --chart-2: oklch(0.6 0.118 184.704);
+  --chart-3: oklch(0.398 0.07 227.392);
+  --chart-4: oklch(0.828 0.189 84.429);
+  --chart-5: oklch(0.769 0.188 70.08);
+  --sidebar: oklch(0.984 0.003 247.858);
+  --sidebar-foreground: oklch(0.129 0.042 264.695);
+  --sidebar-primary: oklch(0.208 0.042 265.755);
+  --sidebar-primary-foreground: oklch(0.984 0.003 247.858);
+  --sidebar-accent: oklch(0.968 0.007 247.896);
+  --sidebar-accent-foreground: oklch(0.208 0.042 265.755);
+  --sidebar-border: oklch(0.929 0.013 255.508);
+  --sidebar-ring: oklch(0.704 0.04 256.788);
+}
+
+.dark {
+  --background: rgb(2 6 24);
+  --foreground: rgb(248 250 252);
+  --card: rgb(15 23 43);
+  --card-foreground: rgb(248 250 252);
+  --popover: rgb(15 23 43);
+  --popover-foreground: rgb(248 250 252);
+  --primary: rgb(226 232 240);
+  --primary-foreground: rgb(15 23 43);
+  --secondary: rgb(29 41 61);
+  --secondary-foreground: rgb(248 250 252);
+  --muted: rgb(29 41 61);
+  --muted-foreground: rgb(144 161 185);
+  --accent: rgb(29 41 61);
+  --accent-foreground: rgb(248 250 252);
+  --destructive: rgb(255 100 103);
+  --destructive-foreground: rgb(248 250 252);
+  --border: rgb(255 255 255 / 10%);
+  --input: rgb(255 255 255 / 15%);
+  --ring: rgb(106 114 130);
+  --chart-1: rgb(20 71 230);
+  --chart-2: rgb(0 188 125);
+  --chart-3: rgb(254 154 0);
+  --chart-4: rgb(173 70 255);
+  --chart-5: rgb(255 32 86);
+  --sidebar: rgb(15 23 43);
+  --sidebar-foreground: rgb(248 250 252);
+  --sidebar-primary: rgb(20 71 230);
+  --sidebar-primary-foreground: rgb(248 250 252);
+  --sidebar-accent: rgb(29 41 61);
+  --sidebar-accent-foreground: rgb(248 250 252);
+  --sidebar-border: rgb(255 255 255 / 10%);
+  --sidebar-ring: rgb(106 114 130);
+}
+
+.dark {
+  --background: oklch(0.129 0.042 264.695);
+  --foreground: oklch(0.984 0.003 247.858);
+  --card: oklch(0.208 0.042 265.755);
+  --card-foreground: oklch(0.984 0.003 247.858);
+  --popover: oklch(0.208 0.042 265.755);
+  --popover-foreground: oklch(0.984 0.003 247.858);
+  --primary: oklch(0.929 0.013 255.508);
+  --primary-foreground: oklch(0.208 0.042 265.755);
+  --secondary: oklch(0.279 0.041 260.031);
+  --secondary-foreground: oklch(0.984 0.003 247.858);
+  --muted: oklch(0.279 0.041 260.031);
+  --muted-foreground: oklch(0.704 0.04 256.788);
+  --accent: oklch(0.279 0.041 260.031);
+  --accent-foreground: oklch(0.984 0.003 247.858);
+  --destructive: oklch(0.704 0.191 22.216);
+  --destructive-foreground: oklch(0.984 0.003 247.858);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.551 0.027 264.364);
+  --chart-1: oklch(0.488 0.243 264.376);
+  --chart-2: oklch(0.696 0.17 162.48);
+  --chart-3: oklch(0.769 0.188 70.08);
+  --chart-4: oklch(0.627 0.265 303.9);
+  --chart-5: oklch(0.645 0.246 16.439);
+  --sidebar: oklch(0.208 0.042 265.755);
+  --sidebar-foreground: oklch(0.984 0.003 247.858);
+  --sidebar-primary: oklch(0.488 0.243 264.376);
+  --sidebar-primary-foreground: oklch(0.984 0.003 247.858);
+  --sidebar-accent: oklch(0.279 0.041 260.031);
+  --sidebar-accent-foreground: oklch(0.984 0.003 247.858);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: oklch(0.551 0.027 264.364);
+}
+
+/* Tailwind may collapse consecutive variable declarations. Keeping the CEF
+ * palette in a feature query makes the fallback survive production builds. */
+@supports not (color: oklch(0 0 0)) {
+  :root {
+    --background: rgb(235 243 249);
+    --app-green: rgb(67 194 81);
+    --app-blue: rgb(33 123 244);
+    --app-red: rgb(226 53 50);
+    --app-orange: rgb(236 124 14);
+    --app-ink: rgb(40 46 56);
+    --app-sky: rgb(55 168 236);
+    --phone-bezel: rgb(24 27 30);
+    --rail-titanium: rgb(131 134 139);
+    --rail-titanium-hi: rgb(207 209 213);
+    --rail-titanium-lo: rgb(74 77 82);
+    --rail-graphite: rgb(49 51 54);
+    --rail-graphite-hi: rgb(111 114 117);
+    --rail-graphite-lo: rgb(16 18 20);
+    --glass: rgba(255, 255, 255, 0.72);
+    --shadow-icon: 0 6px 14px -6px rgba(47, 76, 113, 0.45);
+    --shadow-phone: 0 40px 80px -30px rgba(28, 45, 68, 0.55);
+    --foreground: rgb(2 6 24);
+    --card: rgb(255 255 255);
+    --card-foreground: rgb(2 6 24);
+    --popover: rgb(255 255 255);
+    --popover-foreground: rgb(2 6 24);
+    --primary: rgb(15 23 43);
+    --primary-foreground: rgb(248 250 252);
+    --secondary: rgb(241 245 249);
+    --secondary-foreground: rgb(15 23 43);
+    --muted: rgb(241 245 249);
+    --muted-foreground: rgb(98 116 142);
+    --accent: rgb(241 245 249);
+    --accent-foreground: rgb(15 23 43);
+    --destructive: rgb(231 0 11);
+    --destructive-foreground: rgb(248 250 252);
+    --border: rgb(226 232 240);
+    --input: rgb(226 232 240);
+    --ring: rgb(144 161 185);
+    --chart-1: rgb(245 73 0);
+    --chart-2: rgb(0 150 137);
+    --chart-3: rgb(16 78 100);
+    --chart-4: rgb(255 185 0);
+    --chart-5: rgb(254 154 0);
+    --sidebar: rgb(248 250 252);
+    --sidebar-foreground: rgb(2 6 24);
+    --sidebar-primary: rgb(15 23 43);
+    --sidebar-primary-foreground: rgb(248 250 252);
+    --sidebar-accent: rgb(241 245 249);
+    --sidebar-accent-foreground: rgb(15 23 43);
+    --sidebar-border: rgb(226 232 240);
+    --sidebar-ring: rgb(144 161 185);
+  }
+
+  .dark {
+    --background: rgb(2 6 24);
+    --foreground: rgb(248 250 252);
+    --card: rgb(15 23 43);
+    --card-foreground: rgb(248 250 252);
+    --popover: rgb(15 23 43);
+    --popover-foreground: rgb(248 250 252);
+    --primary: rgb(226 232 240);
+    --primary-foreground: rgb(15 23 43);
+    --secondary: rgb(29 41 61);
+    --secondary-foreground: rgb(248 250 252);
+    --muted: rgb(29 41 61);
+    --muted-foreground: rgb(144 161 185);
+    --accent: rgb(29 41 61);
+    --accent-foreground: rgb(248 250 252);
+    --destructive: rgb(255 100 103);
+    --destructive-foreground: rgb(248 250 252);
+    --border: rgba(255, 255, 255, 0.1);
+    --input: rgba(255, 255, 255, 0.15);
+    --ring: rgb(106 114 130);
+    --chart-1: rgb(20 71 230);
+    --chart-2: rgb(0 188 125);
+    --chart-3: rgb(254 154 0);
+    --chart-4: rgb(173 70 255);
+    --chart-5: rgb(255 32 86);
+    --sidebar: rgb(15 23 43);
+    --sidebar-foreground: rgb(248 250 252);
+    --sidebar-primary: rgb(20 71 230);
+    --sidebar-primary-foreground: rgb(248 250 252);
+    --sidebar-accent: rgb(29 41 61);
+    --sidebar-accent-foreground: rgb(248 250 252);
+    --sidebar-border: rgba(255, 255, 255, 0.1);
+    --sidebar-ring: rgb(106 114 130);
+  }
+
+  /* Setup wizard opacity utilities. Tailwind 4 emits color-mix() for these;
+   * older FiveM CEF builds render them as fully opaque colors. */
+  .bg-app-blue\/10 { background-color: rgba(33, 123, 244, 0.10) !important; }
+  .bg-app-blue\/15 { background-color: rgba(33, 123, 244, 0.15) !important; }
+  .bg-app-blue\/25 { background-color: rgba(33, 123, 244, 0.25) !important; }
+  .bg-app-green\/15 { background-color: rgba(67, 194, 81, 0.15) !important; }
+  .bg-app-green\/20 { background-color: rgba(67, 194, 81, 0.20) !important; }
+  .bg-foreground\/10 { background-color: rgba(2, 6, 24, 0.10) !important; }
+  .bg-foreground\/15 { background-color: rgba(2, 6, 24, 0.15) !important; }
+  .bg-muted\/70 { background-color: rgba(241, 245, 249, 0.70) !important; }
+  .border-app-blue\/25 { border-color: rgba(33, 123, 244, 0.25) !important; }
+  .border-app-blue\/30 { border-color: rgba(33, 123, 244, 0.30) !important; }
+  .border-app-blue\/40 { border-color: rgba(33, 123, 244, 0.40) !important; }
+  .border-border\/40 { border-color: rgba(226, 232, 240, 0.40) !important; }
+  .border-border\/50 { border-color: rgba(226, 232, 240, 0.50) !important; }
+  .border-border\/60 { border-color: rgba(226, 232, 240, 0.60) !important; }
+  .ring-app-blue\/30 { --tw-ring-color: rgba(33, 123, 244, 0.30) !important; }
+  .ring-app-blue\/40 { --tw-ring-color: rgba(33, 123, 244, 0.40) !important; }
+  .text-foreground\/80 { color: rgba(2, 6, 24, 0.80) !important; }
+
+  .dark .bg-foreground\/10 { background-color: rgba(248, 250, 252, 0.10) !important; }
+  .dark .bg-foreground\/15 { background-color: rgba(248, 250, 252, 0.15) !important; }
+  .dark .bg-muted\/70 { background-color: rgba(29, 41, 61, 0.70) !important; }
+  .dark .border-border\/40 { border-color: rgba(255, 255, 255, 0.04) !important; }
+  .dark .border-border\/50 { border-color: rgba(255, 255, 255, 0.05) !important; }
+  .dark .border-border\/60 { border-color: rgba(255, 255, 255, 0.06) !important; }
+  .dark .text-foreground\/80 { color: rgba(248, 250, 252, 0.80) !important; }
+
+  /* Tailwind 4 adds `in oklab` to gradient directions. FiveM CEF accepts
+   * the syntax but fails to paint it, leaving app tiles transparent. */
+  .bg-gradient-to-br {
+    --tw-gradient-position: to bottom right !important;
+    background-image: linear-gradient(var(--tw-gradient-stops)) !important;
+  }
+  .bg-gradient-to-b {
+    --tw-gradient-position: to bottom !important;
+    background-image: linear-gradient(var(--tw-gradient-stops)) !important;
+  }
+  .bg-gradient-to-l {
+    --tw-gradient-position: to left !important;
+    background-image: linear-gradient(var(--tw-gradient-stops)) !important;
+  }
+  .bg-gradient-to-r {
+    --tw-gradient-position: to right !important;
+    background-image: linear-gradient(var(--tw-gradient-stops)) !important;
+  }
+  .bg-gradient-to-t {
+    --tw-gradient-position: to top !important;
+    background-image: linear-gradient(var(--tw-gradient-stops)) !important;
+  }
+
+  /* Tailwind 4 composes filters through registered custom properties. The
+   * FiveM CEF build does not compose those values, producing hard-edged glow
+   * circles instead of the soft project background. */
+  .blur-sm { filter: blur(8px) !important; }
+  .blur-md { filter: blur(12px) !important; }
+  .blur-xl { filter: blur(24px) !important; }
+  .blur-2xl { filter: blur(40px) !important; }
+  .blur-3xl { filter: blur(64px) !important; }
+  /* FiveM's embedded Chromium can drop Tailwind's arbitrary filter utilities
+     after production minification. Keep the music ambience on plain,
+     prefixed properties so its soft glow matches the browser preview. */
+  #nexus-music-app .music-ambient {
+    -webkit-filter: blur(100px) !important;
+    filter: blur(100px) !important;
+    will-change: transform, opacity;
+    transform: translateZ(0);
+  }
+  #nexus-music-app .music-ambient-blue {
+    -webkit-filter: blur(110px) !important;
+    filter: blur(110px) !important;
+  }
+  #nexus-music-app .music-ambient-purple {
+    -webkit-filter: blur(90px) !important;
+    filter: blur(90px) !important;
+  }
+  .backdrop-blur-sm {
+    -webkit-backdrop-filter: blur(8px) !important;
+    backdrop-filter: blur(8px) !important;
+  }
+  .backdrop-blur-md {
+    -webkit-backdrop-filter: blur(12px) !important;
+    backdrop-filter: blur(12px) !important;
+  }
+  .backdrop-blur-xl {
+    -webkit-backdrop-filter: blur(24px) !important;
+    backdrop-filter: blur(24px) !important;
+  }
+  .backdrop-blur-2xl {
+    -webkit-backdrop-filter: blur(40px) !important;
+    backdrop-filter: blur(40px) !important;
+  }
+  .backdrop-blur-3xl {
+    -webkit-backdrop-filter: blur(64px) !important;
+    backdrop-filter: blur(64px) !important;
+  }
+}
+
+@layer base {
+  * {
+    border-color: var(--color-border);
+  }
+
+  html, body, #root {
+    background: transparent !important;
+    background-color: transparent !important;
+    color: var(--color-foreground);
+  }
+}
+
+@keyframes jiggle {
+  0% { transform: rotate(-1.5deg) scale(1); }
+  50% { transform: rotate(1.5deg) scale(1.02); }
+  100% { transform: rotate(-1.5deg) scale(1); }
+}
+
+.animate-jiggle {
+  animation: jiggle 0.26s infinite ease-in-out;
+}
+
+/* The home wallpaper uses fixed alpha stops instead of Tailwind's
+ * color-mix-based opacity utilities. This is visually identical in the web
+ * preview and prevents FiveM CEF from turning the 70%/95% stops opaque. */
+.home-wallpaper-overlay {
+  background-image: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0.30),
+    rgba(235, 243, 249, 0.70),
+    rgba(235, 243, 249, 0.95)
+  );
+}
+
+.dark .home-wallpaper-overlay {
+  background-image: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0.30),
+    rgba(2, 6, 24, 0.70),
+    rgba(2, 6, 24, 0.95)
+  );
+}

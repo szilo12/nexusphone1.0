@@ -1,0 +1,62 @@
+/**
+ * KÖZPONTI TELEFON KONFIGURÁCIÓ
+ * Ez a UI oldali párja a `fivem/nexus-phone/config.lua` fájlnak.
+ * FiveM alatt a Lua config felülírja ezeket (NUI `setConfig` üzenet).
+ */
+import type { Locale } from "./i18n/dictionaries";
+
+export type PhoneConfig = {
+  /** alap nyelv: 'hu' | 'en' */
+  locale: Locale;
+  /** engedélyezett nyelvek a beállításokban */
+  availableLocales: Locale[];
+  /** alapértelmezett keret */
+  defaultFrame: string;
+  allowFrameChange: boolean;
+  /** zárolt képernyő induláskor */
+  lockOnOpen: boolean;
+  /** PIN kód a feloldáshoz (4 számjegy) */
+  pin: string;
+  /** sötét mód alapból */
+  darkMode: boolean;
+  /** engedélyezett app id-k (üres = mind) */
+  enabledApps: string[];
+  /**
+   * Gyárilag telepített alkalmazások az ELSŐ telefonindításkor.
+   * Bátran vegyél fel / törölj innen id-ket.
+   * Lehetséges id-k: phone, messages, camera, settings, nexusstore, bank,
+   * wallet, jobs, garage, maps, sos, news, calendar, music, template
+   */
+  defaultApps: string[];
+  /** dokk (alsó sáv) appjai — max 4 */
+  dockApps: string[];
+  /** ha a beállítás varázsló ki van hagyva, ez lesz a tulajdonos neve */
+  defaultOwnerName: string;
+};
+
+export const PHONE_CONFIG: PhoneConfig = {
+  locale: "hu",
+  availableLocales: ["hu", "en", "de", "es", "fr", "it", "pl", "pt", "ro", "ru", "tr", "cs", "sk"],
+  defaultFrame: "samsung-s25",
+  allowFrameChange: true,
+  lockOnOpen: true,
+  pin: "1234",
+  darkMode: false,
+  enabledApps: [],
+  defaultApps: [
+    "phone",
+    "messages",
+    "camera",
+    "settings",
+    "nexusstore",
+    "bank",
+    "wallet",
+    "maps",
+    "calendar",
+    "news",
+    "music",
+    "sos",
+  ],
+  dockApps: ["phone", "messages", "camera", "settings"],
+  defaultOwnerName: "",
+};

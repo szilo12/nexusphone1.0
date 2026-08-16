@@ -1,0 +1,18 @@
+-- Ezt a részt a nexus-phone/config.lua fájlban állítsd be.
+
+Config.RequireItem = true
+Config.Inventory = 'auto'
+Config.UseModelItems = true
+
+Config.PhoneItems = {
+    ['phone_iphone_15_pro'] = 'iphone-15-pro',
+    ['phone_iphone_16_pro_max'] = 'iphone-16-pro-max',
+    ['phone_samsung_s25'] = 'samsung-s25',
+    ['phone_samsung_s25_ultra'] = 'samsung-s25-ultra',
+    ['phone_pixel_9_pro'] = 'pixel-9-pro',
+}
+
+-- Modell-item módban ezt a rendszer automatikusan letiltja, és a
+-- keretválasztó nem jelenik meg a telefon Beállítások alkalmazásában.
+Config.AllowFrameChange = true
+

@@ -1,0 +1,6 @@
+{
+  "name": "Nexus Phone Launcher",
+  "description": "Modern FiveM and Web smartphone launcher with setup wizard, apps, call, chat, bank, dynamic switcher, settings and customization.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
