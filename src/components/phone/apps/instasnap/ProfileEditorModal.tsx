@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { ArrowLeft, Check, EyeOff, ImagePlus, Shield, UserRound, X } from "lucide-react";
 import { useInstaSnapStore } from "@/phone/stores/instasnapStore";
 import { useGalleryStore } from "@/phone/stores/galleryStore";
+import { ModernSwitch } from "./ModernSwitch";
 
 export function ProfileEditorModal({ onClose }: { onClose: () => void }) {
   const { currentUser, saveProfile } = useInstaSnapStore();
@@ -65,8 +66,8 @@ export function ProfileEditorModal({ onClose }: { onClose: () => void }) {
         </section>
 
         <section className="space-y-2">
-          <label className="flex items-center justify-between rounded-2xl border border-amber-400/15 bg-amber-400/5 p-3"><div className="flex items-center gap-2"><Shield className="h-4 w-4 text-amber-400" /><div><p className="text-xs font-bold">Üzleti profil</p><p className="text-[9px] text-white/40">Hirdetésekhez és vállalkozásokhoz</p></div></div><input type="checkbox" checked={isBusiness} onChange={(event) => setIsBusiness(event.target.checked)} className="h-4 w-4 accent-amber-500" /></label>
-          <label className={`flex items-center justify-between rounded-2xl border p-3 transition ${anonymousMode ? "border-purple-400/40 bg-gradient-to-r from-slate-950 to-purple-950/60" : "border-white/10 bg-white/[.035]"}`}><div className="flex items-center gap-2"><EyeOff className="h-4 w-4 text-purple-400" /><div><p className="text-xs font-black">Dark mód</p><p className="text-[9px] text-white/45">A bejegyzéseid név és profilkép nélkül jelennek meg</p></div></div><input type="checkbox" checked={anonymousMode} onChange={(event) => setAnonymousMode(event.target.checked)} className="h-4 w-4 accent-purple-500" /></label>
+          <div className="flex items-center justify-between rounded-2xl border border-amber-400/15 bg-amber-400/5 p-3"><div className="flex items-center gap-2"><Shield className="h-4 w-4 text-amber-400" /><div><p className="text-xs font-bold">Üzleti profil</p><p className="text-[9px] text-white/40">Hirdetésekhez és vállalkozásokhoz</p></div></div><ModernSwitch checked={isBusiness} onCheckedChange={setIsBusiness} accent="amber" label="Üzleti profil" /></div>
+          <div className={`flex items-center justify-between rounded-2xl border p-3 transition ${anonymousMode ? "border-purple-400/40 bg-gradient-to-r from-slate-950 to-purple-950/60" : "border-white/10 bg-white/[.035]"}`}><div className="flex items-center gap-2"><EyeOff className="h-4 w-4 text-purple-400" /><div><p className="text-xs font-black">Dark mód</p><p className="text-[9px] text-white/45">A bejegyzéseid név és profilkép nélkül jelennek meg</p></div></div><ModernSwitch checked={anonymousMode} onCheckedChange={setAnonymousMode} accent="purple" label="Dark mód" /></div>
         </section>
 
         <button type="submit" disabled={!canSave} className="h-11 w-full rounded-2xl bg-gradient-to-r from-pink-600 to-purple-600 text-xs font-black shadow-[0_0_24px_rgba(236,72,153,.2)] disabled:opacity-30">Profil mentése</button>

@@ -52,6 +52,9 @@ export interface InstaSnapStory {
   createdAt: number;
   expiresAt: number;
   viewsCount: number;
+  likesCount: number;
+  repliesCount: number;
+  sharesCount: number;
   isLiked?: boolean;
   isViewed?: boolean;
 }
@@ -269,6 +272,9 @@ const INITIAL_STORIES: InstaSnapStory[] = [
     createdAt: Date.now() - 3600 * 1000 * 2,
     expiresAt: Date.now() + 3600 * 1000 * 22,
     viewsCount: 4230,
+    likesCount: 318,
+    repliesCount: 24,
+    sharesCount: 17,
     isLiked: false,
     isViewed: false,
   },
@@ -284,6 +290,9 @@ const INITIAL_STORIES: InstaSnapStory[] = [
     createdAt: Date.now() - 3600 * 1000 * 4,
     expiresAt: Date.now() + 3600 * 1000 * 20,
     viewsCount: 2890,
+    likesCount: 205,
+    repliesCount: 18,
+    sharesCount: 12,
     isLiked: true,
     isViewed: false,
   },
@@ -299,6 +308,9 @@ const INITIAL_STORIES: InstaSnapStory[] = [
     createdAt: Date.now() - 3600 * 1000 * 7,
     expiresAt: Date.now() + 3600 * 1000 * 17,
     viewsCount: 1540,
+    likesCount: 96,
+    repliesCount: 7,
+    sharesCount: 5,
     isLiked: false,
     isViewed: false,
   },
@@ -314,6 +326,9 @@ const INITIAL_STORIES: InstaSnapStory[] = [
     createdAt: Date.now() - 3600 * 1000 * 11,
     expiresAt: Date.now() + 3600 * 1000 * 13,
     viewsCount: 3100,
+    likesCount: 244,
+    repliesCount: 31,
+    sharesCount: 21,
     isLiked: false,
     isViewed: false,
   },
@@ -506,6 +521,8 @@ interface InstaSnapContextType {
   notifications: InstaSnapNotification[];
   users: InstaSnapUser[];
   hashtags: string[];
+  walletBalance: number;
+  liveBankBalance: number;
   verifiedBusinesses: InstaSnapUser[];
   activeStoryIndex: number | null;
   activeStoryAuthorId: string | null;
@@ -550,12 +567,15 @@ interface InstaSnapContextType {
     location?: string;
   }) => void;
   likeStory: (storyId: string) => void;
+  replyStory: (storyId: string, message: string) => void;
+  shareStory: (storyId: string) => void;
   openStoryViewer: (authorId: string) => void;
   closeStoryViewer: () => void;
   joinLive: (liveId: string) => void;
   leaveLive: () => void;
   sendLiveComment: (liveId: string, text: string) => void;
   sendLiveTip: (liveId: string, amount: number, giftName: string) => Promise<boolean>;
+  topUpLiveWallet: (amount: number) => Promise<boolean>;
   startOwnLive: (title: string, category: string) => void;
   endOwnLive: () => void;
   toggleFollowUser: (userId: string) => void;
@@ -610,10 +630,16 @@ export function InstaSnapProvider({ children }: { children: ReactNode }) {
   const [activeStoryAuthorId, setActiveStoryAuthorId] = useState<string | null>(null);
   const [activeStoryIndex, setActiveStoryIndex] = useState<number | null>(null);
   const [activeLiveId, setActiveLiveId] = useState<string | null>(null);
+  const [walletBalance, setWalletBalance] = useState(0);
+  const [liveBankBalance, setLiveBankBalance] = useState(0);
 
   const { addNotification } = useNotificationsStore();
-  const { balance: bankBalance, transfer } = useBankStore();
+  const { bankAccount, transferMoney } = useBankStore();
   const { activeAccount } = useAccountStore();
+
+  useEffect(() => {
+    if (!fiveM) setLiveBankBalance(bankAccount);
+  }, [bankAccount, fiveM]);
 
   // Sync active Nexus Account with InstaSnap current user
   useEffect(() => {
@@ -665,10 +691,19 @@ export function InstaSnapProvider({ children }: { children: ReactNode }) {
     users?: InstaSnapUser[];
     hashtags?: string[];
     currentUser?: InstaSnapUser;
+    walletBalance?: number;
+    bankBalance?: number;
   }>("instasnap:feed", (payload) => {
     setPosts(Array.isArray(payload?.posts) ? payload.posts : []);
-    setStories(Array.isArray(payload?.stories) ? payload.stories : []);
+    setStories(Array.isArray(payload?.stories) ? payload.stories.map((story) => ({
+      ...story,
+      likesCount: Number(story.likesCount || 0),
+      repliesCount: Number(story.repliesCount || 0),
+      sharesCount: Number(story.sharesCount || 0),
+    })) : []);
     setLives(Array.isArray(payload?.lives) ? payload.lives : []);
+    setWalletBalance(Math.max(0, Number(payload?.walletBalance || 0)));
+    setLiveBankBalance(Math.max(0, Number(payload?.bankBalance || 0)));
     if (Array.isArray(payload?.users)) setUsers(payload.users);
     if (Array.isArray(payload?.hashtags) && payload.hashtags.length > 0) setHashtags(payload.hashtags);
     if (payload?.currentUser) setCurrentUser(payload.currentUser);
@@ -689,6 +724,18 @@ export function InstaSnapProvider({ children }: { children: ReactNode }) {
       appId: "instasnap",
       title: "InstaSnap hiba",
       body: payload?.message || "Az InstaSnap művelet nem sikerült.",
+      time: "Most",
+    });
+  });
+
+  useNuiEvent<{ success?: boolean; message?: string; balance?: number }>("instasnap:walletResult", (payload) => {
+    if (typeof payload?.balance === "number") setWalletBalance(Math.max(0, payload.balance));
+    if (payload?.success) requestFeed();
+    addNotification({
+      id: `instasnap_wallet_${Date.now()}`,
+      appId: "instasnap",
+      title: payload?.success ? "InstaSnap Live" : "Sikertelen művelet",
+      body: payload?.message || (payload?.success ? "Az egyenleg frissült." : "A művelet nem sikerült."),
       time: "Most",
     });
   });
@@ -935,6 +982,9 @@ export function InstaSnapProvider({ children }: { children: ReactNode }) {
         createdAt: now,
         expiresAt: now + 24 * 3600 * 1000, // 24 hours expiry
         viewsCount: 1,
+        likesCount: 0,
+        repliesCount: 0,
+        sharesCount: 0,
         isLiked: false,
         isViewed: true,
       };
@@ -959,12 +1009,51 @@ export function InstaSnapProvider({ children }: { children: ReactNode }) {
   // Like a story
   const likeStory = useCallback((storyId: string) => {
     setStories((prev) =>
-      prev.map((s) => (s.id === storyId ? { ...s, isLiked: !s.isLiked } : s))
+      prev.map((s) => {
+        if (s.id !== storyId) return s;
+        const willLike = !s.isLiked;
+        return {
+          ...s,
+          isLiked: willLike,
+          likesCount: Math.max(0, (s.likesCount || 0) + (willLike ? 1 : -1)),
+        };
+      })
     );
     if (isFiveMEnv()) {
       fetchNui("instasnap_likeStory", { storyId, profile: currentUser });
     }
   }, [currentUser]);
+
+  const replyStory = useCallback((storyId: string, message: string) => {
+    const clean = message.trim();
+    if (!clean) return;
+    setStories((previous) => previous.map((story) => (
+      story.id === storyId
+        ? { ...story, repliesCount: (story.repliesCount || 0) + 1 }
+        : story
+    )));
+    if (isFiveMEnv()) {
+      void fetchNui("instasnap_replyStory", { storyId, message: clean, profile: currentUser });
+    }
+  }, [currentUser]);
+
+  const shareStory = useCallback((storyId: string) => {
+    setStories((previous) => previous.map((story) => (
+      story.id === storyId
+        ? { ...story, sharesCount: (story.sharesCount || 0) + 1 }
+        : story
+    )));
+    if (isFiveMEnv()) {
+      void fetchNui("instasnap_shareStory", { storyId, profile: currentUser });
+    }
+    addNotification({
+      id: `instasnap_story_share_${Date.now()}`,
+      appId: "instasnap",
+      title: "InstaSnap sztori",
+      body: "A sztorit megosztottad.",
+      time: "Most",
+    });
+  }, [addNotification, currentUser]);
 
   // Story Viewer
   const openStoryViewer = useCallback((authorId: string) => {
@@ -1038,12 +1127,11 @@ export function InstaSnapProvider({ children }: { children: ReactNode }) {
   // Send a Tip / Donation in Live Stream
   const sendLiveTip = useCallback(
     async (liveId: string, amount: number, giftName: string): Promise<boolean> => {
-      if (bankBalance < amount) {
+      if (walletBalance < amount) {
         return false;
       }
 
-      // Deduct from bank
-      transfer("0000-LIVE", amount, `InstaSnap Live Borravaló (${giftName})`);
+      setWalletBalance((previous) => Math.max(0, previous - amount));
 
       const tipMsg: LiveChatMessage = {
         id: `tip_${Date.now()}`,
@@ -1080,8 +1168,39 @@ export function InstaSnapProvider({ children }: { children: ReactNode }) {
 
       return true;
     },
-    [bankBalance, currentUser, transfer, addNotification]
+    [walletBalance, currentUser, addNotification]
   );
+
+  const topUpLiveWallet = useCallback(async (amount: number): Promise<boolean> => {
+    const availableBankBalance = isFiveMEnv() ? liveBankBalance : bankAccount;
+    if (amount <= 0 || availableBankBalance < amount) {
+      addNotification({
+        id: `instasnap_topup_error_${Date.now()}`,
+        appId: "instasnap",
+        title: "Nincs elegendő banki fedezet",
+        body: "Válassz kisebb feltöltési összeget, vagy helyezz pénzt a bankszámládra.",
+        time: "Most",
+      });
+      return false;
+    }
+
+    if (!isFiveMEnv()) {
+      const debited = await transferMoney("INSTASNAP-LIVE", amount, "InstaSnap Live egyenleg feltöltés");
+      if (!debited) return false;
+      setWalletBalance((previous) => previous + amount);
+      addNotification({
+        id: `instasnap_topup_${Date.now()}`,
+        appId: "instasnap",
+        title: "InstaSnap Live",
+        body: `$${amount.toLocaleString()} hozzáadva a Live-egyenleghez.`,
+        time: "Most",
+      });
+      return true;
+    }
+
+    await fetchNui("instasnap_topUpWallet", { amount, profile: currentUser });
+    return true;
+  }, [addNotification, bankAccount, currentUser, liveBankBalance, transferMoney]);
 
   const startOwnLive = useCallback(
     (title: string, category: string) => {
@@ -1183,6 +1302,8 @@ export function InstaSnapProvider({ children }: { children: ReactNode }) {
         notifications,
         users,
         hashtags,
+        walletBalance,
+        liveBankBalance,
         verifiedBusinesses,
         activeStoryIndex,
         activeStoryAuthorId,
@@ -1196,12 +1317,15 @@ export function InstaSnapProvider({ children }: { children: ReactNode }) {
         createPost,
         createStory,
         likeStory,
+        replyStory,
+        shareStory,
         openStoryViewer,
         closeStoryViewer,
         joinLive,
         leaveLive,
         sendLiveComment,
         sendLiveTip,
+        topUpLiveWallet,
         startOwnLive,
         endOwnLive,
         toggleFollowUser,

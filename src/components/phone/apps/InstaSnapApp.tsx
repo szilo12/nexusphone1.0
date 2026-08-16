@@ -244,7 +244,7 @@ export function InstaSnapApp({ onBack }: { onBack: () => void }) {
       <div className="relative flex-1 flex flex-col overflow-hidden">
         {/* TAB 1: FEED */}
         {activeTab === "feed" && (
-          <div className="flex-1 overflow-y-auto scrollbar-none">
+          <div className="flex-1 overflow-y-auto instasnap-scrollbar">
             {/* 24-Hour Stories Carousel */}
             <div className="py-2.5 px-3 border-b border-white/10 bg-slate-900/40">
               <div className="flex items-center gap-3 overflow-x-auto pb-1 scrollbar-none">
@@ -666,7 +666,7 @@ export function InstaSnapApp({ onBack }: { onBack: () => void }) {
 
         {/* TAB 4: PROFILE */}
         {activeTab === "profile" && (
-          <div className="flex-1 overflow-y-auto p-3.5 space-y-4 scrollbar-none pb-16">
+          <div className="flex-1 overflow-y-auto p-3.5 space-y-4 instasnap-scrollbar pb-16">
             {/* User Profile Header */}
             <div className="flex items-center gap-4">
               <div className="relative h-18 w-18 rounded-full p-[2px] bg-gradient-to-tr from-yellow-400 via-pink-500 to-purple-600 shadow-xl">

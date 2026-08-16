@@ -16,6 +16,7 @@ import {
 import { useInstaSnapStore, type StoryFilter } from "@/phone/stores/instasnapStore";
 import { useGalleryStore } from "@/phone/stores/galleryStore";
 import { isFiveMEnv } from "@/lib/nui";
+import { ModernSwitch } from "./ModernSwitch";
 
 const DEMO_PHOTOS = [
   "https://images.unsplash.com/photo-1503376780353-7e6692767b70?w=800&auto=format&fit=crop&q=80",
@@ -214,7 +215,7 @@ export function CreatePostModal({ onClose, initialMediaUrl }: { onClose: () => v
 
         {mode !== 'story' && (
           <section className="rounded-2xl border border-white/10 bg-slate-900/70 p-3">
-            <div className="flex items-center justify-between"><div className="flex items-center gap-2"><Megaphone className="h-4 w-4 text-amber-400" /><div><p className="text-xs font-bold">Hirdetés sablon</p><p className="text-[10px] text-white/45">Ajánlat és műveletgomb</p></div></div><input type="checkbox" checked={advertisement} onChange={(event) => setAdvertisement(event.target.checked)} className="h-4 w-4 accent-pink-500" /></div>
+            <div className="flex items-center justify-between"><div className="flex items-center gap-2"><Megaphone className="h-4 w-4 text-amber-400" /><div><p className="text-xs font-bold">Hirdetés sablon</p><p className="text-[10px] text-white/45">Ajánlat és műveletgomb</p></div></div><ModernSwitch checked={advertisement} onCheckedChange={setAdvertisement} accent="amber" label="Hirdetés sablon" /></div>
             {advertisement && <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} className="mt-2 space-y-2 border-t border-white/10 pt-2"><input value={adHeadline} onChange={(event) => setAdHeadline(event.target.value)} placeholder="Hirdetés címe" className="h-8 w-full rounded-xl border border-white/10 bg-white/5 px-3 text-xs outline-none" /><textarea value={adDescription} onChange={(event) => setAdDescription(event.target.value)} rows={2} placeholder="Rövid leírás" className="w-full resize-none rounded-xl border border-white/10 bg-white/5 p-2.5 text-xs outline-none" /><input value={promoText} onChange={(event) => setPromoText(event.target.value)} placeholder="Ajánlat" className="h-8 w-full rounded-xl border border-white/10 bg-white/5 px-3 text-xs outline-none" /><div className="grid grid-cols-2 gap-2"><select value={actionType} onChange={(event) => setActionType(event.target.value as ActionType)} className="h-8 rounded-xl border border-white/10 bg-slate-900 px-2 text-[10px]"><option value="promo">Ajánlat</option><option value="gps">GPS</option><option value="call">Hívás</option><option value="menu">Részletek</option></select><input value={actionLabel} onChange={(event) => setActionLabel(event.target.value)} placeholder="Gomb felirata" className="h-8 rounded-xl border border-white/10 bg-white/5 px-2 text-[10px]" /></div>{(actionType === 'gps' || actionType === 'call') && <div className="flex items-center gap-1.5"><Link2 className="h-3.5 w-3.5 text-pink-400" /><input value={actionValue} onChange={(event) => setActionValue(event.target.value)} placeholder={actionType === 'gps' ? 'x, y koordináta' : 'Telefonszám'} className="h-8 min-w-0 flex-1 rounded-xl border border-white/10 bg-white/5 px-2 text-[10px]" /></div>}</motion.div>}
           </section>
         )}

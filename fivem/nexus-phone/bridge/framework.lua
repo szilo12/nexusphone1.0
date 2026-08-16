@@ -90,6 +90,83 @@ function Bridge.GetJob(src)
     return 'unemployed', 0
 end
 
+-- Framework bank account helpers used by server-side phone purchases.
+function Bridge.GetBankBalance(src)
+    if Bridge.FrameworkName == 'qbox' then
+        local ok, balance = pcall(function()
+            return exports.qbx_core:GetMoney(src, 'bank')
+        end)
+        if ok and balance ~= nil then return tonumber(balance) or 0 end
+    end
+
+    if (Bridge.FrameworkName == 'qbox' or Bridge.FrameworkName == 'qbcore') and QBCore then
+        local player = QBCore.Functions.GetPlayer(src)
+        if player and player.Functions and player.Functions.GetMoney then
+            return tonumber(player.Functions.GetMoney('bank')) or 0
+        end
+    elseif Bridge.FrameworkName == 'esx' and ESX then
+        local xPlayer = ESX.GetPlayerFromId(src)
+        local account = xPlayer and xPlayer.getAccount and xPlayer.getAccount('bank')
+        if account then return tonumber(account.money) or 0 end
+    end
+
+    return nil
+end
+
+function Bridge.RemoveBankMoney(src, amount, reason)
+    amount = math.floor(tonumber(amount) or 0)
+    if amount <= 0 then return false end
+
+    if Bridge.FrameworkName == 'qbox' then
+        local ok, removed = pcall(function()
+            return exports.qbx_core:RemoveMoney(src, 'bank', amount, reason or 'nexus-phone')
+        end)
+        if ok then return removed == true end
+    end
+
+    if (Bridge.FrameworkName == 'qbox' or Bridge.FrameworkName == 'qbcore') and QBCore then
+        local player = QBCore.Functions.GetPlayer(src)
+        if player and player.Functions and player.Functions.RemoveMoney then
+            return player.Functions.RemoveMoney('bank', amount, reason or 'nexus-phone') == true
+        end
+    elseif Bridge.FrameworkName == 'esx' and ESX then
+        local xPlayer = ESX.GetPlayerFromId(src)
+        local account = xPlayer and xPlayer.getAccount and xPlayer.getAccount('bank')
+        if not account or (tonumber(account.money) or 0) < amount then return false end
+        xPlayer.removeAccountMoney('bank', amount, reason or 'nexus-phone')
+        return true
+    end
+
+    return false
+end
+
+function Bridge.AddBankMoney(src, amount, reason)
+    amount = math.floor(tonumber(amount) or 0)
+    if amount <= 0 then return false end
+
+    if Bridge.FrameworkName == 'qbox' then
+        local ok, added = pcall(function()
+            return exports.qbx_core:AddMoney(src, 'bank', amount, reason or 'nexus-phone')
+        end)
+        if ok then return added == true end
+    end
+
+    if (Bridge.FrameworkName == 'qbox' or Bridge.FrameworkName == 'qbcore') and QBCore then
+        local player = QBCore.Functions.GetPlayer(src)
+        if player and player.Functions and player.Functions.AddMoney then
+            return player.Functions.AddMoney('bank', amount, reason or 'nexus-phone') == true
+        end
+    elseif Bridge.FrameworkName == 'esx' and ESX then
+        local xPlayer = ESX.GetPlayerFromId(src)
+        if xPlayer and xPlayer.addAccountMoney then
+            xPlayer.addAccountMoney('bank', amount, reason or 'nexus-phone')
+            return true
+        end
+    end
+
+    return false
+end
+
 --- Játékos életerejének / halott állapotának ellenőrzése
 function Bridge.IsPlayerDead(src)
     if IsDuplicityVersion() then

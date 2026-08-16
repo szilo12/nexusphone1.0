@@ -8,17 +8,16 @@ import {
   Users,
   Radio,
   Sparkles,
-  Zap,
-  DollarSign,
   Coffee,
   Flame,
   Diamond,
   Car,
   CheckCircle2,
-  Volume2,
+  WalletCards,
+  ArrowUpRight,
+  AlertTriangle,
 } from "lucide-react";
 import { useInstaSnapStore, type InstaSnapLive } from "@/phone/stores/instasnapStore";
-import { useBankStore } from "@/phone/stores/bankStore";
 
 const TIP_GIFTS = [
   { id: "coffee", name: "☕ Kávé", price: 50, icon: Coffee, color: "from-amber-600 to-orange-500" },
@@ -37,12 +36,17 @@ export function LiveStreamModal() {
     sendLiveTip,
     currentUser,
     endOwnLive,
+    walletBalance,
+    liveBankBalance,
+    topUpLiveWallet,
   } = useInstaSnapStore();
-  const { balance } = useBankStore();
 
   const activeLive: InstaSnapLive | undefined = lives.find((l) => l.id === activeLiveId);
   const [commentText, setCommentText] = useState("");
   const [showGiftSheet, setShowGiftSheet] = useState(false);
+  const [showTopUp, setShowTopUp] = useState(false);
+  const [topUpAmount, setTopUpAmount] = useState(1000);
+  const [topUpPending, setTopUpPending] = useState(false);
   const [floatingHearts, setFloatingHearts] = useState<{ id: number; x: number; color: string }[]>([]);
   const [recentTipAlert, setRecentTipAlert] = useState<{ user: string; amount: number; gift: string } | null>(null);
   const chatScrollRef = useRef<HTMLDivElement>(null);
@@ -75,8 +79,8 @@ export function LiveStreamModal() {
   };
 
   const handleSendTip = async (gift: (typeof TIP_GIFTS)[0]) => {
-    if (balance < gift.price) {
-      alert(`Nincs elegendő fedezet a számládon! Szükséges: $${gift.price.toLocaleString()}`);
+    if (walletBalance < gift.price) {
+      setShowTopUp(true);
       return;
     }
     const ok = await sendLiveTip(activeLive.id, gift.price, gift.name);
@@ -89,6 +93,14 @@ export function LiveStreamModal() {
       });
       setTimeout(() => setRecentTipAlert(null), 3500);
     }
+  };
+
+  const handleTopUp = async () => {
+    if (topUpPending) return;
+    setTopUpPending(true);
+    const ok = await topUpLiveWallet(topUpAmount);
+    setTopUpPending(false);
+    if (ok) setShowTopUp(false);
   };
 
   return (
@@ -242,7 +254,7 @@ export function LiveStreamModal() {
         <div className="relative z-30 px-3 pb-2">
           <div
             ref={chatScrollRef}
-            className="max-h-44 overflow-y-auto space-y-1.5 pr-1 scrollbar-none"
+            className="max-h-44 overflow-y-auto space-y-1.5 pr-1 instasnap-scrollbar"
           >
             {activeLive.chatMessages.map((msg) => (
               <motion.div
@@ -296,7 +308,7 @@ export function LiveStreamModal() {
           </form>
 
           {/* Gift / Tip Drawer Trigger */}
-          <motion.button
+          {!isOwnStream && <motion.button
             whileHover={{ scale: 1.05 }}
             whileTap={{ scale: 0.9 }}
             type="button"
@@ -305,7 +317,7 @@ export function LiveStreamModal() {
             title="Borravaló / Ajándék küldése"
           >
             <Gift className="h-4 w-4" />
-          </motion.button>
+          </motion.button>}
 
           {/* Rapid Heart Button */}
           <motion.button
@@ -343,12 +355,19 @@ export function LiveStreamModal() {
                 </button>
               </div>
 
-              {/* Current Bank Balance */}
-              <div className="p-2 rounded-xl bg-white/5 border border-white/10 mb-3 flex items-center justify-between text-xs">
-                <span className="text-white/60">Elérhető bankszámla:</span>
-                <span className="font-bold text-emerald-400">
-                  ${balance.toLocaleString()}
-                </span>
+              <div className="grid grid-cols-2 gap-2 mb-3">
+                <div className="p-2.5 rounded-2xl bg-gradient-to-br from-pink-500/15 to-violet-500/10 border border-pink-400/20">
+                  <span className="block text-[9px] uppercase tracking-wider text-white/50">Live-egyenleg</span>
+                  <span className="font-black text-sm text-pink-300">${walletBalance.toLocaleString()}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowTopUp(true)}
+                  className="p-2.5 rounded-2xl bg-emerald-500/10 border border-emerald-400/20 text-left hover:bg-emerald-500/15 transition-colors"
+                >
+                  <span className="block text-[9px] uppercase tracking-wider text-white/50">Feltöltés</span>
+                  <span className="flex items-center gap-1 font-bold text-[11px] text-emerald-300"><ArrowUpRight className="h-3 w-3" /> Egyenleg hozzáadása</span>
+                </button>
               </div>
 
               {/* Gift Grid */}
@@ -358,7 +377,7 @@ export function LiveStreamModal() {
                     key={g.id}
                     type="button"
                     onClick={() => handleSendTip(g)}
-                    className="p-2.5 rounded-2xl bg-white/10 hover:bg-white/20 border border-white/10 flex flex-col items-center gap-1 transition-all active:scale-95 group text-center"
+                    className={`relative p-2.5 rounded-2xl border flex flex-col items-center gap-1 transition-all active:scale-95 group text-center ${walletBalance >= g.price ? "bg-white/10 hover:bg-white/20 border-white/10" : "bg-white/[0.04] border-white/5 opacity-65"}`}
                   >
                     <div
                       className={`h-9 w-9 rounded-full bg-gradient-to-tr ${g.color} flex items-center justify-center text-white shadow-md group-hover:scale-110 transition-transform`}
@@ -374,6 +393,59 @@ export function LiveStreamModal() {
                   </button>
                 ))}
               </div>
+
+              <AnimatePresence>
+                {showTopUp && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 18 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: 18 }}
+                    className="absolute inset-0 rounded-t-3xl bg-slate-950/98 backdrop-blur-2xl p-4 flex flex-col"
+                  >
+                    <div className="flex items-start justify-between mb-4">
+                      <div>
+                        <div className="flex items-center gap-2 text-white font-black text-sm"><WalletCards className="h-5 w-5 text-pink-400" /> Live-egyenleg feltöltése</div>
+                        <p className="text-[10px] text-white/50 mt-1">A kiválasztott összeg a bankszámládról kerül levonásra.</p>
+                      </div>
+                      <button type="button" onClick={() => setShowTopUp(false)} className="h-8 w-8 rounded-full bg-white/10 flex items-center justify-center text-white/70"><X className="h-4 w-4" /></button>
+                    </div>
+
+                    {walletBalance < 500 && (
+                      <div className="mb-3 flex items-start gap-2 rounded-2xl border border-amber-400/25 bg-amber-400/10 p-2.5 text-[10px] text-amber-100">
+                        <AlertTriangle className="h-4 w-4 shrink-0 text-amber-300" />
+                        <span>Nincs elég Live-egyenleged az ajándékhoz. Töltsd fel, majd válaszd ki újra az ajándékot.</span>
+                      </div>
+                    )}
+
+                    <div className="rounded-2xl bg-white/5 border border-white/10 p-3 mb-3 flex items-center justify-between">
+                      <span className="text-[10px] text-white/50">Bankszámla</span>
+                      <span className="text-sm font-black text-emerald-300">${liveBankBalance.toLocaleString()}</span>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 mb-4">
+                      {[500, 1000, 2500, 5000, 10000].map((amount) => (
+                        <button
+                          type="button"
+                          key={amount}
+                          onClick={() => setTopUpAmount(amount)}
+                          className={`h-10 rounded-xl text-[11px] font-black transition-all ${topUpAmount === amount ? "bg-gradient-to-r from-pink-500 to-violet-600 text-white shadow-lg shadow-pink-500/20 ring-1 ring-white/30" : "bg-white/5 text-white/65 border border-white/10 hover:bg-white/10"}`}
+                        >
+                          ${amount.toLocaleString()}
+                        </button>
+                      ))}
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={topUpPending || liveBankBalance < topUpAmount}
+                      onClick={handleTopUp}
+                      className="mt-auto h-11 rounded-2xl bg-gradient-to-r from-pink-500 via-fuchsia-500 to-violet-600 text-white text-xs font-black shadow-lg shadow-pink-500/20 disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.98] transition-all"
+                    >
+                      {topUpPending ? "Feltöltés folyamatban…" : liveBankBalance < topUpAmount ? "Nincs elég banki fedezet" : `$${topUpAmount.toLocaleString()} feltöltése`}
+                    </button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </motion.div>
           )}
         </AnimatePresence>

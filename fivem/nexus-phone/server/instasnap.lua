@@ -88,6 +88,17 @@ local INSTA_SCHEMA = {
         `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         PRIMARY KEY (`story_id`,`user_identifier`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci]],
+    [[CREATE TABLE IF NOT EXISTS `phone_instasnap_story_replies` (
+        `id` VARCHAR(64) NOT NULL, `story_id` VARCHAR(64) NOT NULL,
+        `author_identifier` VARCHAR(64) NOT NULL, `reply_text` VARCHAR(500) NOT NULL,
+        `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (`id`), KEY `idx_story` (`story_id`), KEY `idx_author` (`author_identifier`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci]],
+    [[CREATE TABLE IF NOT EXISTS `phone_instasnap_story_shares` (
+        `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT, `story_id` VARCHAR(64) NOT NULL,
+        `user_identifier` VARCHAR(64) NOT NULL, `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (`id`), KEY `idx_story` (`story_id`), KEY `idx_user` (`user_identifier`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci]],
     [[CREATE TABLE IF NOT EXISTS `phone_instasnap_live_messages` (
         `id` VARCHAR(64) NOT NULL, `live_id` VARCHAR(64) NOT NULL,
         `author_identifier` VARCHAR(64) NOT NULL, `message_text` VARCHAR(500) NOT NULL,
@@ -108,6 +119,11 @@ local INSTA_SCHEMA = {
     [[CREATE TABLE IF NOT EXISTS `phone_instasnap_story_meta` (
         `story_id` VARCHAR(64) NOT NULL, `metadata` LONGTEXT NOT NULL,
         PRIMARY KEY (`story_id`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci]],
+    [[CREATE TABLE IF NOT EXISTS `phone_instasnap_wallets` (
+        `identifier` VARCHAR(64) NOT NULL, `balance` BIGINT NOT NULL DEFAULT 0,
+        `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        PRIMARY KEY (`identifier`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci]]
 }
 
@@ -216,6 +232,7 @@ local function instaEnsureUser(src, data)
     if not active then return nil end
     local identifier = instaId(active.phoneId)
     if not identifier then return nil end
+    MySQL.insert.await('INSERT IGNORE INTO `phone_instasnap_wallets` (`identifier`,`balance`) VALUES (?, 0)', { identifier })
 
     local profile = instaProfileFrom(data)
     local existing = MySQL.single.await([[
@@ -384,7 +401,10 @@ local function instaLoadFeed(src, profileData)
             UNIX_TIMESTAMP(s.expires_at) * 1000 AS expires_at_ms,
             EXISTS(SELECT 1 FROM `phone_instasnap_story_likes` l WHERE l.story_id = s.id AND l.user_identifier = ?) AS is_liked,
             EXISTS(SELECT 1 FROM `phone_instasnap_story_views` v WHERE v.story_id = s.id AND v.user_identifier = ?) AS is_viewed,
-            (SELECT COUNT(*) FROM `phone_instasnap_story_views` v2 WHERE v2.story_id = s.id) AS views_count
+            (SELECT COUNT(*) FROM `phone_instasnap_story_views` v2 WHERE v2.story_id = s.id) AS views_count,
+            (SELECT COUNT(*) FROM `phone_instasnap_story_likes` l2 WHERE l2.story_id = s.id) AS likes_count,
+            (SELECT COUNT(*) FROM `phone_instasnap_story_replies` r WHERE r.story_id = s.id) AS replies_count,
+            (SELECT COUNT(*) FROM `phone_instasnap_story_shares` sh WHERE sh.story_id = s.id) AS shares_count
         FROM `phone_instasnap_stories` s
         LEFT JOIN `phone_instasnap_story_meta` sm ON sm.story_id = s.id
         WHERE s.expires_at IS NULL OR s.expires_at > NOW()
@@ -410,7 +430,9 @@ local function instaLoadFeed(src, profileData)
                 caption = row.caption, location = row.location_name,
                 createdAt = instaNumber(row.created_at_ms, os.time() * 1000),
                 expiresAt = instaNumber(row.expires_at_ms, (os.time() + 86400) * 1000),
-                viewsCount = instaNumber(row.views_count), isLiked = instaBool(row.is_liked), isViewed = instaBool(row.is_viewed)
+                viewsCount = instaNumber(row.views_count), likesCount = instaNumber(row.likes_count),
+                repliesCount = instaNumber(row.replies_count), sharesCount = instaNumber(row.shares_count),
+                isLiked = instaBool(row.is_liked), isViewed = instaBool(row.is_viewed)
             }
         end
     end
@@ -456,9 +478,13 @@ local function instaLoadFeed(src, profileData)
         end
     end
 
+    local walletBalance = MySQL.scalar.await('SELECT `balance` FROM `phone_instasnap_wallets` WHERE `identifier` = ? LIMIT 1', { viewer })
+    local bankBalance = Bridge and Bridge.GetBankBalance and Bridge.GetBankBalance(src) or 0
+
     TriggerClientEvent('nexus-phone:instasnap:feed', src, {
         posts = posts, stories = stories, lives = lives, users = users, hashtags = hashtags,
-        currentUser = userMap[viewer], phoneId = viewer
+        currentUser = userMap[viewer], phoneId = viewer,
+        walletBalance = instaNumber(walletBalance), bankBalance = instaNumber(bankBalance)
     })
 end
 
@@ -466,6 +492,21 @@ local function instaBroadcastChanged(reason)
     for playerSrc in pairs(activeDevices or {}) do
         TriggerClientEvent('nexus-phone:instasnap:changed', playerSrc, { reason = reason })
     end
+end
+
+local function instaSourceForIdentifier(identifier)
+    for playerSrc, device in pairs(activeDevices or {}) do
+        if device and tostring(device.phoneId) == tostring(identifier) then return playerSrc end
+    end
+    return nil
+end
+
+local function instaWalletResult(src, success, message, balance)
+    TriggerClientEvent('nexus-phone:instasnap:walletResult', src, {
+        success = success == true,
+        message = message,
+        balance = instaNumber(balance)
+    })
 end
 
 local function instaRun(src, data, callback)
@@ -713,7 +754,7 @@ RegisterNetEvent('nexus-phone:instasnap:toggleStoryLike', function(data)
         else
             MySQL.insert.await('INSERT IGNORE INTO `phone_instasnap_story_likes` (`story_id`,`user_identifier`) VALUES (?, ?)', { storyId, identifier })
         end
-        TriggerClientEvent('nexus-phone:instasnap:changed', src, { reason = 'story-liked' })
+        instaBroadcastChanged('story-liked')
     end)
 end)
 
@@ -727,12 +768,47 @@ RegisterNetEvent('nexus-phone:instasnap:viewStory', function(data)
     end)
 end)
 
+RegisterNetEvent('nexus-phone:instasnap:replyStory', function(data)
+    local src = source
+    instaRun(src, data, function(identifier)
+        local storyId, replyText = instaId(data.storyId), instaText(data.message, 500)
+        if not storyId or replyText == '' then return end
+        local story = MySQL.single.await('SELECT `author_identifier` FROM `phone_instasnap_stories` WHERE `id` = ? AND (`expires_at` IS NULL OR `expires_at` > NOW()) LIMIT 1', { storyId })
+        if not story then return end
+        MySQL.insert.await('INSERT INTO `phone_instasnap_story_replies` (`id`,`story_id`,`author_identifier`,`reply_text`) VALUES (?, ?, ?, ?)', {
+            instaRandomId('story_reply'), storyId, identifier, replyText
+        })
+        local targetSrc = instaSourceForIdentifier(story.author_identifier)
+        if targetSrc and tostring(story.author_identifier) ~= tostring(identifier) then
+            local senderName = MySQL.scalar.await('SELECT `username` FROM `phone_instasnap_users` WHERE `identifier` = ? LIMIT 1', { identifier }) or 'Valaki'
+            TriggerClientEvent('nexus-phone:notification', targetSrc, {
+                appId = 'instasnap', title = 'InstaSnap sztoriválasz',
+                body = tostring(senderName) .. ': ' .. replyText, time = os.date('%H:%M')
+            })
+        end
+        instaBroadcastChanged('story-replied')
+    end)
+end)
+
+RegisterNetEvent('nexus-phone:instasnap:shareStory', function(data)
+    local src = source
+    instaRun(src, data, function(identifier)
+        local storyId = instaId(data.storyId)
+        if not storyId then return end
+        local exists = MySQL.scalar.await('SELECT 1 FROM `phone_instasnap_stories` WHERE `id` = ? AND (`expires_at` IS NULL OR `expires_at` > NOW()) LIMIT 1', { storyId })
+        if not exists then return end
+        MySQL.insert.await('INSERT INTO `phone_instasnap_story_shares` (`story_id`,`user_identifier`) VALUES (?, ?)', { storyId, identifier })
+        instaBroadcastChanged('story-shared')
+    end)
+end)
+
 RegisterNetEvent('nexus-phone:instasnap:startLive', function(data)
     local src = source
     instaRun(src, data, function(identifier)
         MySQL.update.await('UPDATE `phone_instasnap_lives` SET `is_live` = 0, `ended_at` = NOW() WHERE `streamer_identifier` = ? AND `is_live` = 1', { identifier })
+        local liveId = instaId(data.id) or instaRandomId('live')
         MySQL.insert.await('INSERT INTO `phone_instasnap_lives` (`id`,`streamer_identifier`,`title`,`category`) VALUES (?, ?, ?, ?)', {
-            instaRandomId('live'), identifier, instaText(data.title, 255), instaText(data.category, 128)
+            liveId, identifier, instaText(data.title, 255), instaText(data.category, 128)
         })
         instaBroadcastChanged('live-started')
     end)
@@ -761,10 +837,47 @@ RegisterNetEvent('nexus-phone:instasnap:liveComment', function(data)
     instaRun(src, data, function(identifier)
         local liveId, message = instaId(data.liveId), instaText(data.message, 500)
         if not liveId or message == '' then return end
+        local activeLive = MySQL.scalar.await('SELECT 1 FROM `phone_instasnap_lives` WHERE `id` = ? AND `is_live` = 1 LIMIT 1', { liveId })
+        if not activeLive then return end
         MySQL.insert.await('INSERT INTO `phone_instasnap_live_messages` (`id`,`live_id`,`author_identifier`,`message_text`) VALUES (?, ?, ?, ?)', {
             instaRandomId('live_message'), liveId, identifier, message
         })
         instaBroadcastChanged('live-comment')
+    end)
+end)
+
+RegisterNetEvent('nexus-phone:instasnap:topUpWallet', function(data)
+    local src = source
+    instaRun(src, data, function(identifier)
+        local amount = math.floor(instaNumber(data.amount))
+        local allowed = amount == 500 or amount == 1000 or amount == 2500 or amount == 5000 or amount == 10000
+        local currentBalance = MySQL.scalar.await('SELECT `balance` FROM `phone_instasnap_wallets` WHERE `identifier` = ?', { identifier })
+        if not allowed then
+            instaWalletResult(src, false, 'Érvénytelen feltöltési összeg.', currentBalance)
+            return
+        end
+
+        local bankBalance = Bridge and Bridge.GetBankBalance and Bridge.GetBankBalance(src) or nil
+        if bankBalance == nil then
+            instaWalletResult(src, false, 'A szerver bankrendszere nem támogatja az InstaSnap feltöltést.', currentBalance)
+            return
+        end
+        if bankBalance < amount or not Bridge.RemoveBankMoney(src, amount, 'InstaSnap Live feltöltés') then
+            instaWalletResult(src, false, 'Nincs elegendő pénz a bankszámládon.', currentBalance)
+            return
+        end
+
+        local updated = MySQL.update.await('UPDATE `phone_instasnap_wallets` SET `balance` = `balance` + ? WHERE `identifier` = ?', { amount, identifier })
+        if instaNumber(updated) < 1 then
+            if Bridge.AddBankMoney then Bridge.AddBankMoney(src, amount, 'InstaSnap feltöltés visszatérítés') end
+            error('A Live-egyenleg jóváírása nem sikerült.')
+        end
+
+        local newBalance = MySQL.scalar.await('SELECT `balance` FROM `phone_instasnap_wallets` WHERE `identifier` = ?', { identifier })
+        TriggerClientEvent('nexus-phone:bankTransaction', src, {
+            id = instaRandomId('instasnap_topup'), label = 'InstaSnap Live egyenleg feltöltés', amount = -amount
+        })
+        instaWalletResult(src, true, ('Sikeres feltöltés: $%d'):format(amount), newBalance)
     end)
 end)
 
@@ -775,11 +888,49 @@ RegisterNetEvent('nexus-phone:instasnap:sendTip', function(data)
         local amount = math.max(0, math.min(1000000, math.floor(instaNumber(data.amount))))
         if not liveId or amount <= 0 then return end
         local gift = instaText(data.giftName, 96)
-        MySQL.insert.await([[
-            INSERT INTO `phone_instasnap_live_messages`
-                (`id`,`live_id`,`author_identifier`,`message_text`,`is_tip`,`tip_amount`,`tip_gift`)
-            VALUES (?, ?, ?, ?, 1, ?, NULLIF(?, ''))
-        ]], { instaRandomId('live_tip'), liveId, identifier, 'Ajándékot küldött: ' .. gift, amount, gift })
+
+        local live = MySQL.single.await('SELECT `streamer_identifier` FROM `phone_instasnap_lives` WHERE `id` = ? AND `is_live` = 1 LIMIT 1', { liveId })
+        local currentBalance = MySQL.scalar.await('SELECT `balance` FROM `phone_instasnap_wallets` WHERE `identifier` = ?', { identifier })
+        if not live then
+            instaWalletResult(src, false, 'Ez az élő adás már befejeződött.', currentBalance)
+            return
+        end
+        if tostring(live.streamer_identifier) == tostring(identifier) then
+            instaWalletResult(src, false, 'A saját élő adásodnak nem küldhetsz ajándékot.', currentBalance)
+            return
+        end
+
+        local debited = MySQL.update.await('UPDATE `phone_instasnap_wallets` SET `balance` = `balance` - ? WHERE `identifier` = ? AND `balance` >= ?', { amount, identifier, amount })
+        if instaNumber(debited) < 1 then
+            instaWalletResult(src, false, 'Nincs elegendő InstaSnap Live-egyenleged.', currentBalance)
+            return
+        end
+
+        local inserted, insertError = pcall(function()
+            MySQL.insert.await([[
+                INSERT INTO `phone_instasnap_live_messages`
+                    (`id`,`live_id`,`author_identifier`,`message_text`,`is_tip`,`tip_amount`,`tip_gift`)
+                VALUES (?, ?, ?, ?, 1, ?, NULLIF(?, ''))
+            ]], { instaRandomId('live_tip'), liveId, identifier, 'Ajándékot küldött: ' .. gift, amount, gift })
+            MySQL.prepare.await([[
+                INSERT INTO `phone_instasnap_wallets` (`identifier`,`balance`) VALUES (?, ?)
+                ON DUPLICATE KEY UPDATE `balance` = `balance` + VALUES(`balance`)
+            ]], { tostring(live.streamer_identifier), amount })
+        end)
+        if not inserted then
+            MySQL.update.await('UPDATE `phone_instasnap_wallets` SET `balance` = `balance` + ? WHERE `identifier` = ?', { amount, identifier })
+            error(insertError)
+        end
+
+        local newBalance = MySQL.scalar.await('SELECT `balance` FROM `phone_instasnap_wallets` WHERE `identifier` = ?', { identifier })
+        instaWalletResult(src, true, ('%s elküldve.'):format(gift ~= '' and gift or 'Ajándék'), newBalance)
+        local streamerSrc = instaSourceForIdentifier(live.streamer_identifier)
+        if streamerSrc then
+            TriggerClientEvent('nexus-phone:notification', streamerSrc, {
+                appId = 'instasnap', title = 'Új Live ajándék',
+                body = ('$%d értékben ajándékot kaptál.'):format(amount), time = os.date('%H:%M')
+            })
+        end
         instaBroadcastChanged('live-tip')
     end)
 end)

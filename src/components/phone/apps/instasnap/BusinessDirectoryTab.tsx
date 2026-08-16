@@ -119,7 +119,7 @@ export function BusinessDirectoryTab() {
       </div>
 
       {/* Business Cards List */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-3 scrollbar-none">
+      <div className="flex-1 overflow-y-auto p-3 space-y-3 instasnap-scrollbar">
         {filteredBusinesses.map((biz) => {
           const isGpsActive = activeGpsSuccess === biz.id;
 

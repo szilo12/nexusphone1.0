@@ -98,8 +98,6 @@ VALUES
 ('faction_casino', '555-CASINO', 'diamond_casino', 'The Diamond Casino & Resort', 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=400', 'Los Santos legexkluzívabb luxuskaszinója, tetőtéri medencével és penthouse lakosztályokkal.', 1, 1, 'casino', '0-24 Nyitva', '555-2274', 289400, 8),
 ('biz_burgershot', '555-BURGER', 'burgershot_ls', 'Burger Shot Los Santos', 'https://images.unsplash.com/photo-1550547660-d9450f859349?w=400', 'A város legfinomabb Bleeder burgerei és ropogós sült krumplijai!', 1, 1, 'restaurant', '08:00 - 02:00', '555-2874', 98300, 24),
 ('biz_bennys', '555-BENNYS', 'bennys_motorworks', 'Benny`s Original Motorworks', 'https://images.unsplash.com/photo-1503376780353-7e6692767b70?w=400', 'Egyedi hidraulika, lowrider és sportkocsi átalakítások.', 1, 1, 'mechanic', '10:00 - 22:00', '555-2366', 174000, 45);
-+
-
 -- InstaSnap 2.0: sablonok, többképes posztok, mentések, megosztások,
 -- követések, sztori-interakciók és élő üzenetek.
 CREATE TABLE IF NOT EXISTS `phone_instasnap_post_meta` (
@@ -148,6 +146,27 @@ CREATE TABLE IF NOT EXISTS `phone_instasnap_story_views` (
   PRIMARY KEY (`story_id`, `user_identifier`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS `phone_instasnap_story_replies` (
+  `id` VARCHAR(64) NOT NULL,
+  `story_id` VARCHAR(64) NOT NULL,
+  `author_identifier` VARCHAR(64) NOT NULL,
+  `reply_text` VARCHAR(500) NOT NULL,
+  `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_story` (`story_id`),
+  KEY `idx_author` (`author_identifier`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `phone_instasnap_story_shares` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `story_id` VARCHAR(64) NOT NULL,
+  `user_identifier` VARCHAR(64) NOT NULL,
+  `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_story` (`story_id`),
+  KEY `idx_user` (`user_identifier`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS `phone_instasnap_live_messages` (
   `id` VARCHAR(64) NOT NULL,
   `live_id` VARCHAR(64) NOT NULL,
@@ -160,7 +179,6 @@ CREATE TABLE IF NOT EXISTS `phone_instasnap_live_messages` (
   PRIMARY KEY (`id`),
   KEY `idx_live` (`live_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-+
 
 CREATE TABLE IF NOT EXISTS `phone_instasnap_hashtags` (
   `tag` VARCHAR(64) NOT NULL,
@@ -178,10 +196,16 @@ CREATE TABLE IF NOT EXISTS `phone_instasnap_profile_settings` (
   `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`identifier`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-+
 
 CREATE TABLE IF NOT EXISTS `phone_instasnap_story_meta` (
   `story_id` VARCHAR(64) NOT NULL,
   `metadata` LONGTEXT NOT NULL,
   PRIMARY KEY (`story_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `phone_instasnap_wallets` (
+  `identifier` VARCHAR(64) NOT NULL,
+  `balance` BIGINT NOT NULL DEFAULT 0,
+  `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`identifier`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

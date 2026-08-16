@@ -462,3 +462,42 @@
     rgba(2, 6, 24, 0.95)
   );
 }
+
+/* Compact CEF-safe scrollbars for the phone UI. */
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+.instasnap-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(236, 72, 153, 0.72) rgba(255, 255, 255, 0.025);
+  scrollbar-gutter: stable;
+}
+
+.instasnap-scrollbar::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.instasnap-scrollbar::-webkit-scrollbar-track {
+  margin-block: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.instasnap-scrollbar::-webkit-scrollbar-thumb {
+  min-height: 32px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: linear-gradient(180deg, rgba(244, 63, 150, 0.92), rgba(124, 58, 237, 0.9));
+  box-shadow: 0 0 10px rgba(236, 72, 153, 0.38);
+}
+
+.instasnap-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, rgb(244, 63, 150), rgb(139, 92, 246));
+}

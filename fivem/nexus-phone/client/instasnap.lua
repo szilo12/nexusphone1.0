@@ -17,11 +17,14 @@ registerInstaSnapCallback('instasnap_saveProfile', 'nexus-phone:instasnap:savePr
 registerInstaSnapCallback('instasnap_postStory', 'nexus-phone:instasnap:createStory')
 registerInstaSnapCallback('instasnap_likeStory', 'nexus-phone:instasnap:toggleStoryLike')
 registerInstaSnapCallback('instasnap_viewStory', 'nexus-phone:instasnap:viewStory')
+registerInstaSnapCallback('instasnap_replyStory', 'nexus-phone:instasnap:replyStory')
+registerInstaSnapCallback('instasnap_shareStory', 'nexus-phone:instasnap:shareStory')
 registerInstaSnapCallback('instasnap_startLive', 'nexus-phone:instasnap:startLive')
 registerInstaSnapCallback('instasnap_endLive', 'nexus-phone:instasnap:endLive')
 registerInstaSnapCallback('instasnap_joinLive', 'nexus-phone:instasnap:joinLive')
 registerInstaSnapCallback('instasnap_sendLiveComment', 'nexus-phone:instasnap:liveComment')
 registerInstaSnapCallback('instasnap_sendTip', 'nexus-phone:instasnap:sendTip')
+registerInstaSnapCallback('instasnap_topUpWallet', 'nexus-phone:instasnap:topUpWallet')
 
 RegisterNetEvent('nexus-phone:instasnap:feed', function(payload)
     SendNUIMessage({ action = 'instasnap:feed', payload = payload or {} })
@@ -33,4 +36,8 @@ end)
 
 RegisterNetEvent('nexus-phone:instasnap:error', function(message)
     SendNUIMessage({ action = 'instasnap:error', payload = { message = message or 'Ismeretlen InstaSnap hiba.' } })
+end)
+
+RegisterNetEvent('nexus-phone:instasnap:walletResult', function(payload)
+    SendNUIMessage({ action = 'instasnap:walletResult', payload = payload or {} })
 end)

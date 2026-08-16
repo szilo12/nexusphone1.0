@@ -5,17 +5,12 @@ import {
   Heart,
   Send,
   MapPin,
-  Clock,
   Sparkles,
   Share2,
-  ChevronLeft,
-  ChevronRight,
-  Eye,
   CheckCircle2,
   EyeOff,
 } from "lucide-react";
 import { useInstaSnapStore, type InstaSnapStory, type StoryFilter } from "@/phone/stores/instasnapStore";
-import { useMessagesStore } from "@/phone/stores/messagesStore";
 
 const FILTER_CLASSES: Record<StoryFilter, string> = {
   normal: "",
@@ -33,8 +28,9 @@ export function StoryViewerModal() {
     activeStoryAuthorId,
     closeStoryViewer,
     likeStory,
+    replyStory,
+    shareStory,
   } = useInstaSnapStore();
-  const { sendMessage } = useMessagesStore();
 
   const authorStories = stories.filter((s) => s.userId === activeStoryAuthorId);
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -42,6 +38,7 @@ export function StoryViewerModal() {
   const [isPaused, setIsPaused] = useState(false);
   const [replyText, setReplyText] = useState("");
   const [showReplySent, setShowReplySent] = useState(false);
+  const [showShareSent, setShowShareSent] = useState(false);
   const [heartAnim, setHeartAnim] = useState(false);
 
   const currentStory: InstaSnapStory | undefined = authorStories[currentIndex];
@@ -122,11 +119,16 @@ export function StoryViewerModal() {
     e.preventDefault();
     if (!replyText.trim()) return;
 
-    // Send direct reply to user via messages
-    sendMessage("them", `[Sztori válasz]: ${replyText.trim()}`);
+    replyStory(currentStory.id, replyText.trim());
     setReplyText("");
     setShowReplySent(true);
     setTimeout(() => setShowReplySent(false), 2000);
+  };
+
+  const handleShare = () => {
+    shareStory(currentStory.id);
+    setShowShareSent(true);
+    setTimeout(() => setShowShareSent(false), 1800);
   };
 
   return (
@@ -271,7 +273,7 @@ export function StoryViewerModal() {
 
           {/* Sent Toast */}
           <AnimatePresence>
-            {showReplySent && (
+            {(showReplySent || showShareSent) && (
               <motion.div
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -279,7 +281,7 @@ export function StoryViewerModal() {
                 className="absolute top-20 z-40 bg-pink-600/90 text-white text-xs px-3.5 py-1.5 rounded-full shadow-lg backdrop-blur-md flex items-center gap-1.5"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                <span>Válasz elküldve privát üzenetben!</span>
+                <span>{showShareSent ? "Sztori megosztva!" : "Válasz elküldve!"}</span>
               </motion.div>
             )}
           </AnimatePresence>
@@ -310,13 +312,33 @@ export function StoryViewerModal() {
             whileTap={{ scale: 0.8 }}
             type="button"
             onClick={handleLike}
-            className="flex h-10 w-10 items-center justify-center rounded-full bg-white/15 border border-white/20 text-white hover:bg-white/25 transition-all"
+            className="relative flex h-10 w-10 items-center justify-center rounded-full bg-white/15 border border-white/20 text-white hover:bg-white/25 transition-all"
           >
             <Heart
               className={`h-5 w-5 ${
                 currentStory.isLiked ? "fill-pink-500 text-pink-500" : "text-white"
               }`}
             />
+            {(currentStory.likesCount || 0) > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-pink-500 text-[8px] font-black text-white flex items-center justify-center">
+                {currentStory.likesCount}
+              </span>
+            )}
+          </motion.button>
+
+          <motion.button
+            whileTap={{ scale: 0.8 }}
+            type="button"
+            onClick={handleShare}
+            className="relative flex h-10 w-10 items-center justify-center rounded-full bg-white/15 border border-white/20 text-white hover:bg-white/25 transition-all"
+            title="Sztori megosztása"
+          >
+            <Share2 className="h-5 w-5" />
+            {(currentStory.sharesCount || 0) > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-violet-500 text-[8px] font-black text-white flex items-center justify-center">
+                {currentStory.sharesCount}
+              </span>
+            )}
           </motion.button>
         </div>
       </motion.div>
