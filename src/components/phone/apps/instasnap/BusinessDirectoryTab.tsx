@@ -16,7 +16,6 @@ import {
   useInstaSnapStore,
   type BusinessCategory,
   type InstaSnapUser,
-  VERIFIED_ACCOUNTS,
 } from "@/phone/stores/instasnapStore";
 import { useCallsStore } from "@/phone/stores/callsStore";
 import { useNotificationsStore } from "@/phone/stores/notificationsStore";

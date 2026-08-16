@@ -374,7 +374,7 @@ export function NexusAuthModal({
                     required
                     value={regName}
                     onChange={(e) => setRegName(e.target.value)}
-                    placeholder="pl. John Doe"
+                    placeholder="pl. Kovács Péter"
                     className="w-full h-8 px-2.5 rounded-xl bg-white/10 border border-white/15 text-xs text-white placeholder-white/40 focus:outline-none focus:border-pink-500"
                   />
                 </div>
@@ -478,7 +478,7 @@ export function NexusAuthModal({
                   required
                   value={loginIdent}
                   onChange={(e) => setLoginIdent(e.target.value)}
-                  placeholder="pl. johndoe vagy johndoe@nexus.ls"
+                  placeholder="felhasználónév vagy e-mail-cím"
                   className="w-full h-8 px-2.5 rounded-xl bg-white/10 border border-white/15 text-xs text-white placeholder-white/40 focus:outline-none focus:border-pink-500"
                 />
               </div>

@@ -126,6 +126,23 @@ export interface InstaSnapLive {
   chatMessages: LiveChatMessage[];
   totalTips: number;
   startedAt: string;
+  isTest?: boolean;
+  streamPreviewUrl?: string;
+}
+
+export interface LiveWalletTransaction {
+  id: string;
+  amount: number;
+  type: "topup" | "gift_sent" | "gift_received";
+  description: string;
+  counterparty?: string;
+  timestamp: string;
+}
+
+export interface LiveWalletSummary {
+  totalSent: number;
+  totalReceived: number;
+  totalToppedUp: number;
 }
 
 export interface InstaSnapNotification {
@@ -512,6 +529,34 @@ export const DARK_INSTA_USER: InstaSnapUser = {
   anonymousMode: true,
 };
 
+export const EMPTY_INSTA_USER: InstaSnapUser = {
+  id: "local_unconfigured",
+  username: "",
+  handle: "",
+  name: "InstaSnap profil",
+  avatar: "",
+  bio: "",
+  verified: false,
+  isBusiness: false,
+  followersCount: 0,
+  followingCount: 0,
+  postsCount: 0,
+  isFollowing: false,
+  profileComplete: false,
+  anonymousMode: false,
+};
+
+const INSTA_SYSTEM_USER: InstaSnapUser = {
+  ...EMPTY_INSTA_USER,
+  id: "instasnap_system",
+  username: "instasnap",
+  handle: "@instasnap",
+  name: "InstaSnap",
+  profileComplete: true,
+};
+
+const LEGACY_TEST_ACCOUNT_IDS = new Set(["user_me", "biz_casino", "biz_burgershot", "biz_bennys", "faction_lspd", "user_eva"]);
+
 interface InstaSnapContextType {
   currentUser: InstaSnapUser;
   setCurrentUser: Dispatch<SetStateAction<InstaSnapUser>>;
@@ -523,6 +568,8 @@ interface InstaSnapContextType {
   hashtags: string[];
   walletBalance: number;
   liveBankBalance: number;
+  walletTransactions: LiveWalletTransaction[];
+  walletSummary: LiveWalletSummary;
   verifiedBusinesses: InstaSnapUser[];
   activeStoryIndex: number | null;
   activeStoryAuthorId: string | null;
@@ -587,13 +634,15 @@ const InstaSnapContext = createContext<InstaSnapContextType | null>(null);
 export function InstaSnapProvider({ children }: { children: ReactNode }) {
   const fiveM = isFiveMEnv();
   const [currentUser, setCurrentUser] = useState<InstaSnapUser>(() => {
+    if (fiveM) return EMPTY_INSTA_USER;
     const saved = localStorage.getItem("nexus_instasnap_user");
     if (saved) {
       try {
-        return JSON.parse(saved);
+        const parsed = JSON.parse(saved) as InstaSnapUser;
+        if (parsed?.id && parsed.id !== "user_me") return parsed;
       } catch {}
     }
-    return VERIFIED_ACCOUNTS.me;
+    return EMPTY_INSTA_USER;
   });
 
   const [posts, setPosts] = useState<InstaSnapPost[]>(() => {
@@ -601,10 +650,11 @@ export function InstaSnapProvider({ children }: { children: ReactNode }) {
     const saved = localStorage.getItem("nexus_instasnap_posts");
     if (saved) {
       try {
-        return JSON.parse(saved);
+        const parsed = JSON.parse(saved) as InstaSnapPost[];
+        return parsed.filter((post) => !LEGACY_TEST_ACCOUNT_IDS.has(post.author.id));
       } catch {}
     }
-    return INITIAL_POSTS;
+    return [];
   });
 
   const [stories, setStories] = useState<InstaSnapStory[]>(() => {
@@ -615,14 +665,14 @@ export function InstaSnapProvider({ children }: { children: ReactNode }) {
         const parsed: InstaSnapStory[] = JSON.parse(saved);
         // Filter out expired stories (> 24 hours)
         const now = Date.now();
-        return parsed.filter((s) => s.expiresAt > now);
+        return parsed.filter((story) => story.expiresAt > now && !LEGACY_TEST_ACCOUNT_IDS.has(story.author.id));
       } catch {}
     }
-    return INITIAL_STORIES;
+    return [];
   });
 
-  const [lives, setLives] = useState<InstaSnapLive[]>(fiveM ? [] : INITIAL_LIVES);
-  const [users, setUsers] = useState<InstaSnapUser[]>(Object.values(VERIFIED_ACCOUNTS));
+  const [lives, setLives] = useState<InstaSnapLive[]>([]);
+  const [users, setUsers] = useState<InstaSnapUser[]>([]);
   const [hashtags, setHashtags] = useState<string[]>([
     "#LosSantos", "#InstaSnap", "#CarMeet", "#NightDrive", "#CasinoVIP", "#Roleplay", "#LSPD",
   ]);
@@ -632,6 +682,8 @@ export function InstaSnapProvider({ children }: { children: ReactNode }) {
   const [activeLiveId, setActiveLiveId] = useState<string | null>(null);
   const [walletBalance, setWalletBalance] = useState(0);
   const [liveBankBalance, setLiveBankBalance] = useState(0);
+  const [walletTransactions, setWalletTransactions] = useState<LiveWalletTransaction[]>([]);
+  const [walletSummary, setWalletSummary] = useState<LiveWalletSummary>({ totalSent: 0, totalReceived: 0, totalToppedUp: 0 });
 
   const { addNotification } = useNotificationsStore();
   const { bankAccount, transferMoney } = useBankStore();
@@ -693,6 +745,8 @@ export function InstaSnapProvider({ children }: { children: ReactNode }) {
     currentUser?: InstaSnapUser;
     walletBalance?: number;
     bankBalance?: number;
+    walletTransactions?: LiveWalletTransaction[];
+    walletSummary?: LiveWalletSummary;
   }>("instasnap:feed", (payload) => {
     setPosts(Array.isArray(payload?.posts) ? payload.posts : []);
     setStories(Array.isArray(payload?.stories) ? payload.stories.map((story) => ({
@@ -704,6 +758,12 @@ export function InstaSnapProvider({ children }: { children: ReactNode }) {
     setLives(Array.isArray(payload?.lives) ? payload.lives : []);
     setWalletBalance(Math.max(0, Number(payload?.walletBalance || 0)));
     setLiveBankBalance(Math.max(0, Number(payload?.bankBalance || 0)));
+    setWalletTransactions(Array.isArray(payload?.walletTransactions) ? payload.walletTransactions : []);
+    setWalletSummary({
+      totalSent: Math.max(0, Number(payload?.walletSummary?.totalSent || 0)),
+      totalReceived: Math.max(0, Number(payload?.walletSummary?.totalReceived || 0)),
+      totalToppedUp: Math.max(0, Number(payload?.walletSummary?.totalToppedUp || 0)),
+    });
     if (Array.isArray(payload?.users)) setUsers(payload.users);
     if (Array.isArray(payload?.hashtags) && payload.hashtags.length > 0) setHashtags(payload.hashtags);
     if (payload?.currentUser) setCurrentUser(payload.currentUser);
@@ -716,6 +776,7 @@ export function InstaSnapProvider({ children }: { children: ReactNode }) {
     setPosts([]);
     setStories([]);
     setLives([]);
+    setWalletTransactions([]);
   });
 
   useNuiEvent<{ message?: string }>("instasnap:error", (payload) => {
@@ -1143,6 +1204,16 @@ export function InstaSnapProvider({ children }: { children: ReactNode }) {
         tipGift: giftName,
       };
 
+      setWalletTransactions((previous) => [{
+        id: `wallet_${tipMsg.id}`,
+        amount: -amount,
+        type: "gift_sent",
+        description: giftName,
+        counterparty: lives.find((live) => live.id === liveId)?.streamer.username,
+        timestamp: "Most",
+      }, ...previous].slice(0, 30));
+      setWalletSummary((previous) => ({ ...previous, totalSent: previous.totalSent + amount }));
+
       setLives((prev) =>
         prev.map((l) => {
           if (l.id !== liveId) return l;
@@ -1163,12 +1234,12 @@ export function InstaSnapProvider({ children }: { children: ReactNode }) {
       });
 
       if (isFiveMEnv()) {
-        fetchNui("instasnap_sendTip", { liveId, amount, giftName, profile: currentUser });
+        fetchNui("instasnap_sendTip", { liveId, amount, giftName, messageId: tipMsg.id, profile: currentUser });
       }
 
       return true;
     },
-    [walletBalance, currentUser, addNotification]
+    [walletBalance, currentUser, addNotification, lives]
   );
 
   const topUpLiveWallet = useCallback(async (amount: number): Promise<boolean> => {
@@ -1188,6 +1259,14 @@ export function InstaSnapProvider({ children }: { children: ReactNode }) {
       const debited = await transferMoney("INSTASNAP-LIVE", amount, "InstaSnap Live egyenleg feltöltés");
       if (!debited) return false;
       setWalletBalance((previous) => previous + amount);
+      setWalletTransactions((previous) => [{
+        id: `wallet_topup_${Date.now()}`,
+        amount,
+        type: "topup",
+        description: "Live-egyenleg feltöltés",
+        timestamp: "Most",
+      }, ...previous].slice(0, 30));
+      setWalletSummary((previous) => ({ ...previous, totalToppedUp: previous.totalToppedUp + amount }));
       addNotification({
         id: `instasnap_topup_${Date.now()}`,
         appId: "instasnap",
@@ -1216,7 +1295,7 @@ export function InstaSnapProvider({ children }: { children: ReactNode }) {
         chatMessages: [
           {
             id: `sys_${Date.now()}`,
-            user: VERIFIED_ACCOUNTS.lspd,
+            user: INSTA_SYSTEM_USER,
             text: "Kérjük tartsátok tiszteletben a közösségi irányelveket!",
             timestamp: "Most",
           },
@@ -1304,6 +1383,8 @@ export function InstaSnapProvider({ children }: { children: ReactNode }) {
         hashtags,
         walletBalance,
         liveBankBalance,
+        walletTransactions,
+        walletSummary,
         verifiedBusinesses,
         activeStoryIndex,
         activeStoryAuthorId,

@@ -19,13 +19,97 @@ import {
 } from "lucide-react";
 import { useInstaSnapStore, type InstaSnapLive } from "@/phone/stores/instasnapStore";
 
+type GiftAnimationKind = "pop" | "launch" | "celebrate" | "crystal" | "drive";
+
 const TIP_GIFTS = [
-  { id: "coffee", name: "☕ Kávé", price: 50, icon: Coffee, color: "from-amber-600 to-orange-500" },
-  { id: "nitro", name: "🚀 Super Nitro", price: 250, icon: Flame, color: "from-orange-500 to-red-600" },
-  { id: "vip_drink", name: "🍸 VIP Pezsgő", price: 500, icon: Sparkles, color: "from-purple-500 to-pink-500" },
-  { id: "diamond", name: "💎 Diamond Crown", price: 1000, icon: Diamond, color: "from-cyan-400 to-blue-600" },
-  { id: "supercar", name: "🏎️ Hypercar Donáció", price: 5000, icon: Car, color: "from-yellow-400 to-amber-600" },
+  { id: "coffee", name: "☕ Kávé", price: 50, icon: Coffee, color: "from-amber-600 to-orange-500", glow: "rgba(245,158,11,.65)", animation: "pop" as GiftAnimationKind },
+  { id: "nitro", name: "🚀 Super Nitro", price: 250, icon: Flame, color: "from-orange-500 to-red-600", glow: "rgba(249,115,22,.7)", animation: "launch" as GiftAnimationKind },
+  { id: "vip_drink", name: "🍸 VIP Pezsgő", price: 500, icon: Sparkles, color: "from-purple-500 to-pink-500", glow: "rgba(236,72,153,.72)", animation: "celebrate" as GiftAnimationKind },
+  { id: "diamond", name: "💎 Diamond Crown", price: 1000, icon: Diamond, color: "from-cyan-400 to-blue-600", glow: "rgba(34,211,238,.75)", animation: "crystal" as GiftAnimationKind },
+  { id: "supercar", name: "🏎️ Hypercar Donáció", price: 5000, icon: Car, color: "from-yellow-400 to-amber-600", glow: "rgba(250,204,21,.8)", animation: "drive" as GiftAnimationKind },
 ];
+
+type TipGift = (typeof TIP_GIFTS)[number];
+
+function MovingGiftAnimation({ gift, sender, onDone }: { gift: TipGift; sender: string; onDone: () => void }) {
+  useEffect(() => {
+    const timer = setTimeout(onDone, gift.animation === "drive" ? 4200 : 3300);
+    return () => clearTimeout(timer);
+    // The animation lifetime is tied to its kind; the parent callback is intentionally not a timer dependency.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gift.animation]);
+
+  const GiftIcon = gift.icon;
+  const drive = gift.animation === "drive";
+  const launch = gift.animation === "launch";
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      className="pointer-events-none absolute inset-0 z-[55] overflow-hidden"
+    >
+      <motion.div
+        initial={{ opacity: 0, scale: .35 }}
+        animate={{ opacity: [.1, .55, .25], scale: [0.35, 1.35, 1.8] }}
+        transition={{ duration: 2.8, ease: "easeOut" }}
+        className="absolute left-1/2 top-[43%] h-52 w-52 -translate-x-1/2 -translate-y-1/2 rounded-full blur-3xl"
+        style={{ background: gift.glow }}
+      />
+
+      {Array.from({ length: drive ? 22 : 16 }).map((_, index) => {
+        const angle = (Math.PI * 2 * index) / (drive ? 22 : 16);
+        const distance = 70 + (index % 5) * 18;
+        return (
+          <motion.span
+            key={index}
+            initial={{ opacity: 0, x: 0, y: 0, scale: 0 }}
+            animate={{
+              opacity: [0, 1, 0],
+              x: Math.cos(angle) * distance,
+              y: Math.sin(angle) * distance,
+              scale: [0, 1.2, 0],
+              rotate: index * 54,
+            }}
+            transition={{ duration: 2.2, delay: .25 + index * .035, ease: "easeOut" }}
+            className={`absolute left-1/2 top-[43%] h-2 w-2 ${index % 3 === 0 ? "rounded-sm bg-yellow-300" : index % 3 === 1 ? "rounded-full bg-pink-400" : "rotate-45 rounded-sm bg-cyan-300"}`}
+          />
+        );
+      })}
+
+      {drive && (
+        <>
+          {[0, 1, 2, 3].map((line) => (
+            <motion.div key={line} initial={{ x: -320, opacity: 0 }} animate={{ x: 360, opacity: [0, .9, 0] }} transition={{ duration: 1.35, delay: .35 + line * .08, ease: "easeIn" }} className="absolute left-0 h-0.5 w-40 bg-gradient-to-r from-transparent via-yellow-300 to-white blur-[1px]" style={{ top: `${48 + line * 3}%` }} />
+          ))}
+        </>
+      )}
+
+      <motion.div
+        initial={drive ? { x: -300, y: 20, scale: .5, opacity: 0 } : launch ? { y: 220, scale: .45, opacity: 0 } : { scale: 0, rotate: -35, opacity: 0 }}
+        animate={drive
+          ? { x: [-300, 0, 0, 320], y: [20, 0, 0, -12], scale: [.5, 1.25, 1.25, .75], opacity: [0, 1, 1, 0] }
+          : launch
+            ? { y: [220, 0, -12, -260], scale: [.45, 1.35, 1.2, .55], rotate: [0, -8, 8, 0], opacity: [0, 1, 1, 0] }
+            : { scale: [0, 1.45, 1.1, 1.2], rotate: [-35, 10, -4, 0], opacity: [0, 1, 1, 0] }}
+        transition={{ duration: drive ? 3.7 : 2.8, times: drive || launch ? [0, .28, .72, 1] : [0, .35, .75, 1], ease: "easeInOut" }}
+        className="absolute left-1/2 top-[43%] flex h-28 w-28 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-[34px] border border-white/30 bg-black/25 backdrop-blur-xl"
+        style={{ boxShadow: `0 0 55px ${gift.glow}, inset 0 0 28px ${gift.glow}` }}
+      >
+        <motion.div animate={{ rotate: gift.animation === "crystal" ? [0, 360] : [0, -8, 8, 0], scale: [1, 1.12, 1] }} transition={{ duration: gift.animation === "crystal" ? 2.2 : .65, repeat: gift.animation === "crystal" ? Infinity : 3, ease: "easeInOut" }}>
+          <GiftIcon className="h-16 w-16 text-white drop-shadow-[0_0_18px_rgba(255,255,255,.9)]" strokeWidth={1.5} />
+        </motion.div>
+      </motion.div>
+
+      <motion.div initial={{ opacity: 0, y: 20, scale: .9 }} animate={{ opacity: [0, 1, 1, 0], y: [20, 0, 0, -8], scale: [.9, 1, 1, .96] }} transition={{ duration: 3.1, times: [0, .18, .82, 1] }} className="absolute left-6 right-6 top-[62%] text-center">
+        <p className="text-lg font-black text-white drop-shadow-[0_2px_12px_rgba(0,0,0,.8)]">{gift.name}</p>
+        <p className="mt-1 text-[11px] font-bold text-white/80"><span className="text-pink-300">{sender}</span> ajándékot küldött</p>
+        <div className="mx-auto mt-2 w-fit rounded-full border border-yellow-300/30 bg-black/35 px-3 py-1 text-[10px] font-black text-yellow-200 backdrop-blur-md">${gift.price.toLocaleString()}</div>
+      </motion.div>
+    </motion.div>
+  );
+}
 
 export function LiveStreamModal() {
   const {
@@ -49,13 +133,35 @@ export function LiveStreamModal() {
   const [topUpPending, setTopUpPending] = useState(false);
   const [floatingHearts, setFloatingHearts] = useState<{ id: number; x: number; color: string }[]>([]);
   const [recentTipAlert, setRecentTipAlert] = useState<{ user: string; amount: number; gift: string } | null>(null);
+  const [activeGiftAnimation, setActiveGiftAnimation] = useState<{ id: string; gift: TipGift; sender: string } | null>(null);
   const chatScrollRef = useRef<HTMLDivElement>(null);
+  const lastAnimatedTipId = useRef<string | null>(null);
 
   // Auto scroll chat
   useEffect(() => {
     if (chatScrollRef.current) {
       chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
     }
+  }, [activeLive?.chatMessages]);
+
+  useEffect(() => {
+    const existingTips = activeLive?.chatMessages.filter((message) => message.isTip) || [];
+    lastAnimatedTipId.current = existingTips.at(-1)?.id || null;
+  }, [activeLive?.id]);
+
+  useEffect(() => {
+    const tips = activeLive?.chatMessages.filter((message) => message.isTip) || [];
+    const newestTip = tips.at(-1);
+    if (!newestTip || newestTip.id === lastAnimatedTipId.current) return;
+    lastAnimatedTipId.current = newestTip.id;
+    const gift = TIP_GIFTS.find((candidate) => candidate.name === newestTip.tipGift)
+      || TIP_GIFTS.find((candidate) => newestTip.tipGift?.includes(candidate.name.replace(/^\S+\s/, "")))
+      || TIP_GIFTS[0];
+    const sender = newestTip.user.name || newestTip.user.username;
+    setActiveGiftAnimation({ id: newestTip.id, gift, sender });
+    setRecentTipAlert({ user: sender, amount: newestTip.tipAmount || gift.price, gift: newestTip.tipGift || gift.name });
+    const alertTimer = setTimeout(() => setRecentTipAlert(null), 3500);
+    return () => clearTimeout(alertTimer);
   }, [activeLive?.chatMessages]);
 
   if (!activeLive) return null;
@@ -86,12 +192,6 @@ export function LiveStreamModal() {
     const ok = await sendLiveTip(activeLive.id, gift.price, gift.name);
     if (ok) {
       setShowGiftSheet(false);
-      setRecentTipAlert({
-        user: currentUser.name,
-        amount: gift.price,
-        gift: gift.name,
-      });
-      setTimeout(() => setRecentTipAlert(null), 3500);
     }
   };
 
@@ -112,9 +212,19 @@ export function LiveStreamModal() {
         transition={{ type: "spring", damping: 25, stiffness: 280 }}
         className="absolute inset-0 z-50 flex flex-col bg-slate-950 text-white select-none overflow-hidden"
       >
-        {/* Background Live Simulation with Ambient Video Atmosphere */}
+        {/* Stream preview. Test lives use a dedicated broadcast scene; regular
+            lives keep the streamer's avatar as a graceful fallback. */}
         <div className="absolute inset-0 bg-gradient-to-b from-indigo-950 via-slate-900 to-black overflow-hidden">
-          {/* Animated Background Gradients simulating camera stream */}
+          <motion.img
+            src={activeLive.streamPreviewUrl || activeLive.streamer.avatar}
+            alt="Élő közvetítés előnézete"
+            referrerPolicy="no-referrer"
+            initial={{ scale: 1.04, x: "0%" }}
+            animate={{ scale: [1.04, 1.11, 1.06], x: ["0%", "-1.8%", "1%"] }}
+            transition={{ duration: 18, repeat: Infinity, ease: "easeInOut" }}
+            className={`absolute inset-0 h-full w-full object-cover ${activeLive.isTest ? "opacity-80" : "opacity-35 blur-sm"}`}
+          />
+
           <motion.div
             animate={{
               scale: [1, 1.15, 1],
@@ -125,18 +235,22 @@ export function LiveStreamModal() {
             className="absolute -top-1/4 -left-1/4 w-[150%] h-[150%] bg-[radial-gradient(circle,rgba(236,72,153,0.35)_0%,rgba(99,102,241,0.25)_40%,transparent_70%)]"
           />
 
-          {/* Background Streamer Avatar Image stylized */}
-          <div className="absolute inset-0 flex items-center justify-center opacity-25 filter blur-lg scale-110">
-            <img
-              src={activeLive.streamer.avatar}
-              alt=""
-              className="w-full h-full object-cover"
-            />
-          </div>
-
           {/* Vignette */}
           <div className="absolute inset-0 bg-gradient-to-t from-black via-black/40 to-black/70" />
+          {activeLive.isTest && <div className="absolute inset-0 opacity-[.07] [background-image:repeating-linear-gradient(0deg,transparent,transparent_3px,white_4px)]" />}
         </div>
+
+        <AnimatePresence>
+          {activeGiftAnimation && (
+            <motion.div key={activeGiftAnimation.id} className="contents">
+              <MovingGiftAnimation
+                gift={activeGiftAnimation.gift}
+                sender={activeGiftAnimation.sender}
+                onDone={() => setActiveGiftAnimation(null)}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* Top Live Header */}
         <div className="relative z-30 p-3 flex items-center justify-between">
@@ -164,6 +278,7 @@ export function LiveStreamModal() {
               <p className="text-[10px] text-white/70 max-w-[130px] truncate">
                 {activeLive.title}
               </p>
+              {activeLive.isTest && <p className="mt-0.5 text-[8px] font-black uppercase tracking-[.14em] text-cyan-300">Interaktív próbastúdió</p>}
             </div>
           </div>
 
@@ -226,6 +341,16 @@ export function LiveStreamModal() {
           onClick={handleTapHeart}
           className="relative flex-1 w-full overflow-hidden cursor-pointer"
         >
+          {activeLive.isTest && (
+            <motion.div
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="absolute left-3 top-3 z-20 max-w-[210px] rounded-2xl border border-cyan-300/25 bg-black/45 px-3 py-2 backdrop-blur-xl"
+            >
+              <p className="flex items-center gap-1.5 text-[9px] font-black uppercase tracking-wider text-cyan-200"><Radio className="h-3 w-3 animate-pulse" /> Tesztközvetítés fut</p>
+              <p className="mt-1 text-[9px] leading-relaxed text-white/70">A chat, a szívek, az egyenlegfeltöltés és minden ajándékanimáció valódi Live-folyamaton tesztelhető.</p>
+            </motion.div>
+          )}
           {/* Floating Hearts Container */}
           <div className="absolute bottom-16 right-5 pointer-events-none z-30">
             {floatingHearts.map((h) => (
@@ -267,12 +392,16 @@ export function LiveStreamModal() {
                     : "bg-black/40 text-white/90 border border-white/5"
                 }`}
               >
-                <img
-                  src={msg.user.avatar}
-                  alt={msg.user.name}
-                  referrerPolicy="no-referrer"
-                  className="h-5 w-5 rounded-full object-cover shrink-0 mt-0.5 border border-white/20"
-                />
+                {msg.user.avatar ? (
+                  <img
+                    src={msg.user.avatar}
+                    alt={msg.user.name}
+                    referrerPolicy="no-referrer"
+                    className="h-5 w-5 rounded-full object-cover shrink-0 mt-0.5 border border-white/20"
+                  />
+                ) : (
+                  <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-white/20 bg-gradient-to-br from-pink-500 to-violet-600 text-[8px] font-black">I</span>
+                )}
                 <div className="min-w-0">
                   <span className="font-bold text-[11px] text-pink-400 mr-1.5">
                     {msg.user.username}:
@@ -373,24 +502,29 @@ export function LiveStreamModal() {
               {/* Gift Grid */}
               <div className="grid grid-cols-3 gap-2 mb-2">
                 {TIP_GIFTS.map((g) => (
-                  <button
+                  <motion.button
                     key={g.id}
                     type="button"
                     onClick={() => handleSendTip(g)}
+                    whileTap={{ scale: .92 }}
+                    whileHover={{ y: -3 }}
                     className={`relative p-2.5 rounded-2xl border flex flex-col items-center gap-1 transition-all active:scale-95 group text-center ${walletBalance >= g.price ? "bg-white/10 hover:bg-white/20 border-white/10" : "bg-white/[0.04] border-white/5 opacity-65"}`}
                   >
-                    <div
+                    <motion.div
+                      animate={g.animation === "drive" ? { x: [-2, 2, -2] } : g.animation === "crystal" ? { rotate: [0, 8, -8, 0] } : { y: [0, -2, 0] }}
+                      transition={{ duration: g.animation === "drive" ? .32 : 1.8, repeat: Infinity, ease: "easeInOut" }}
                       className={`h-9 w-9 rounded-full bg-gradient-to-tr ${g.color} flex items-center justify-center text-white shadow-md group-hover:scale-110 transition-transform`}
+                      style={{ boxShadow: `0 0 16px ${g.glow}` }}
                     >
                       <g.icon className="h-4 w-4" />
-                    </div>
+                    </motion.div>
                     <span className="text-[11px] font-bold text-white truncate max-w-full">
                       {g.name}
                     </span>
                     <span className="text-[10px] font-extrabold text-yellow-400">
                       ${g.price}
                     </span>
-                  </button>
+                  </motion.button>
                 ))}
               </div>
 

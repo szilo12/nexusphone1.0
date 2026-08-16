@@ -31,6 +31,10 @@ import {
   UserPlus,
   EyeOff,
   UserRoundPen,
+  WalletCards,
+  ArrowUpRight,
+  CircleDollarSign,
+  ImageOff,
 } from "lucide-react";
 import { StatusBar } from "../StatusBar";
 import { NavigationBar } from "../NavigationBar";
@@ -50,6 +54,7 @@ import { useAccountStore } from "@/phone/stores/accountStore";
 import { NexusAuthModal } from "../NexusAuthModal";
 import { usePhone } from "@/phone/store";
 import { ProfileEditorModal } from "./instasnap/ProfileEditorModal";
+import { LiveWalletModal } from "./instasnap/LiveWalletModal";
 
 type TabType = "feed" | "reels" | "business" | "profile";
 
@@ -70,6 +75,9 @@ export function InstaSnapApp({ onBack }: { onBack: () => void }) {
     startOwnLive,
     toggleFollowUser,
     setGpsLocation,
+    walletBalance,
+    liveBankBalance,
+    walletSummary,
   } = useInstaSnapStore();
 
   const { startCall } = useCallsStore();
@@ -86,6 +94,7 @@ export function InstaSnapApp({ onBack }: { onBack: () => void }) {
   const [activeTab, setActiveTab] = useState<TabType>("feed");
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showProfileEditor, setShowProfileEditor] = useState(false);
+  const [showWallet, setShowWallet] = useState(false);
   const [showLivePrompt, setShowLivePrompt] = useState(false);
   const [liveTitle, setLiveTitle] = useState("");
   const [liveCategory, setLiveCategory] = useState("Los Santos Élet");
@@ -177,6 +186,18 @@ export function InstaSnapApp({ onBack }: { onBack: () => void }) {
 
   const handleStartLiveSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!currentUser.profileComplete) {
+      setShowLivePrompt(false);
+      setShowProfileEditor(true);
+      addNotification({
+        id: `instasnap_profile_required_${Date.now()}`,
+        appId: "instasnap",
+        title: "Előbb hozd létre a profilodat",
+        body: "Élő adás indításához profilnév és profilkép szükséges.",
+        time: "Most",
+      });
+      return;
+    }
     startOwnLive(liveTitle.trim() || "🔴 Élő stream a városból!", liveCategory);
     setShowLivePrompt(false);
     setLiveTitle("");
@@ -254,12 +275,16 @@ export function InstaSnapApp({ onBack }: { onBack: () => void }) {
                     onClick={() => setShowCreateModal(true)}
                     className="relative h-14 w-14 rounded-full p-[2px] bg-white/20 cursor-pointer active:scale-95 transition-transform"
                   >
-                    <img
-                      src={currentUser.avatar}
-                      alt={currentUser.name}
-                      referrerPolicy="no-referrer"
-                      className="h-full w-full rounded-full object-cover border-2 border-slate-950"
-                    />
+                    {currentUser.avatar ? (
+                      <img
+                        src={currentUser.avatar}
+                        alt={currentUser.name}
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full rounded-full object-cover border-2 border-slate-950"
+                      />
+                    ) : (
+                      <span className="flex h-full w-full items-center justify-center rounded-full border-2 border-slate-950 bg-slate-900"><User className="h-5 w-5 text-white/25" /></span>
+                    )}
                     <div className="absolute bottom-0 right-0 h-4 w-4 rounded-full bg-pink-500 text-white border-2 border-slate-950 flex items-center justify-center font-bold text-[10px]">
                       +
                     </div>
@@ -283,11 +308,11 @@ export function InstaSnapApp({ onBack }: { onBack: () => void }) {
                         className="h-full w-full rounded-full object-cover border-2 border-slate-950"
                       />
                       <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 px-1.5 py-0.2 rounded-full bg-red-600 text-[8px] font-black text-white uppercase tracking-wider animate-pulse">
-                        LIVE
+                        {live.isTest ? "TESZT" : "LIVE"}
                       </span>
                     </div>
                     <span className="text-[10px] font-bold text-red-400 max-w-[56px] truncate text-center">
-                      {live.streamer.username}
+                      {live.isTest ? "Próba Live" : live.streamer.username}
                     </span>
                   </div>
                 ))}
@@ -327,6 +352,14 @@ export function InstaSnapApp({ onBack }: { onBack: () => void }) {
 
             {/* Posts Feed */}
             <div className="divide-y divide-white/10 pb-16">
+              {posts.length === 0 && (
+                <div className="mx-3 mt-5 flex min-h-56 flex-col items-center justify-center rounded-[26px] border border-dashed border-white/10 bg-gradient-to-b from-white/[.035] to-transparent p-6 text-center">
+                  <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-pink-500/20 to-violet-500/20 text-pink-300"><Camera className="h-6 w-6" /></div>
+                  <h3 className="text-sm font-black">Még üres a hírfolyam</h3>
+                  <p className="mt-1 max-w-[220px] text-[10px] leading-relaxed text-white/40">Itt valódi játékosok bejegyzései jelennek meg. Hozd létre az első saját tartalmadat.</p>
+                  <button type="button" onClick={() => setShowCreateModal(true)} className="mt-4 rounded-full bg-gradient-to-r from-pink-500 to-violet-600 px-4 py-2 text-[10px] font-black shadow-lg shadow-pink-500/15">Első bejegyzés létrehozása</button>
+                </div>
+              )}
               {posts.map((post) => {
                 const isDoubleTap = doubleTapHeartPostId === post.id;
                 const isGpsActive = gpsSuccessId === post.id;
@@ -667,44 +700,69 @@ export function InstaSnapApp({ onBack }: { onBack: () => void }) {
         {/* TAB 4: PROFILE */}
         {activeTab === "profile" && (
           <div className="flex-1 overflow-y-auto p-3.5 space-y-4 instasnap-scrollbar pb-16">
-            {/* User Profile Header */}
-            <div className="flex items-center gap-4">
-              <div className="relative h-18 w-18 rounded-full p-[2px] bg-gradient-to-tr from-yellow-400 via-pink-500 to-purple-600 shadow-xl">
-                <img
-                  src={currentUser.avatar}
-                  alt={currentUser.name}
-                  referrerPolicy="no-referrer"
-                  className="h-full w-full rounded-full object-cover border-2 border-slate-950"
-                />
+            {/* Detailed profile identity card */}
+            <section className="overflow-hidden rounded-[26px] border border-white/10 bg-white/[.035] shadow-2xl">
+              <div className="relative h-20 bg-gradient-to-br from-pink-600 via-fuchsia-600 to-violet-800">
+                <motion.div animate={{ x: [-20, 150], rotate: [0, 180] }} transition={{ duration: 10, repeat: Infinity, repeatType: "mirror" }} className="absolute -top-12 h-32 w-32 rounded-full bg-white/10 blur-xl" />
+                <div className="absolute inset-0 bg-[radial-gradient(circle_at_80%_20%,rgba(255,255,255,.22),transparent_38%)]" />
+                <button type="button" onClick={() => setShowProfileEditor(true)} className="absolute right-3 top-3 flex items-center gap-1 rounded-full border border-white/20 bg-black/20 px-2.5 py-1 text-[9px] font-bold backdrop-blur-md transition hover:bg-black/30">
+                  <UserRoundPen className="h-3 w-3" /> Szerkesztés
+                </button>
               </div>
 
-              <div className="flex-1 grid grid-cols-3 gap-2 text-center">
-                <div>
-                  <p className="text-sm font-black text-white">{currentUser.postsCount}</p>
-                  <p className="text-[10px] text-white/60">Bejegyzés</p>
+              <div className="relative px-3 pb-3">
+                <div className="-mt-9 flex items-end justify-between">
+                  <div className="h-[74px] w-[74px] rounded-[25px] bg-gradient-to-tr from-yellow-400 via-pink-500 to-purple-600 p-[3px] shadow-xl">
+                    {currentUser.avatar ? (
+                      <img src={currentUser.avatar} alt={currentUser.name} referrerPolicy="no-referrer" className="h-full w-full rounded-[22px] border-2 border-slate-950 bg-slate-900 object-cover" />
+                    ) : (
+                      <span className="flex h-full w-full items-center justify-center rounded-[22px] border-2 border-slate-950 bg-slate-900"><User className="h-7 w-7 text-white/25" /></span>
+                    )}
+                  </div>
+                  <div className="mb-1 flex items-center gap-1.5">
+                    {currentUser.anonymousMode && <span className="rounded-full border border-purple-400/20 bg-purple-500/10 px-2 py-1 text-[8px] font-black text-purple-300"><EyeOff className="mr-1 inline h-2.5 w-2.5" />DARK</span>}
+                    {currentUser.isBusiness && <span className="rounded-full border border-amber-400/20 bg-amber-500/10 px-2 py-1 text-[8px] font-black text-amber-300">ÜZLETI</span>}
+                  </div>
                 </div>
-                <div>
-                  <p className="text-sm font-black text-white">{currentUser.followersCount}</p>
-                  <p className="text-[10px] text-white/60">Követő</p>
-                </div>
-                <div>
-                  <p className="text-sm font-black text-white">{currentUser.followingCount}</p>
-                  <p className="text-[10px] text-white/60">Követve</p>
-                </div>
-              </div>
-            </div>
 
-            {/* Bio */}
-            <div>
-              <div className="flex items-center gap-1.5">
-                <h2 className="text-sm font-bold text-white">{currentUser.name}</h2>
-                <span className="text-xs text-white/60">{currentUser.handle}</span>
-                {currentUser.verified && (
-                  <CheckCircle2 className="h-3.5 w-3.5 text-sky-400 fill-sky-400/20" />
-                )}
+                <div className="mt-2">
+                  <div className="flex items-center gap-1.5">
+                    <h2 className="text-sm font-black text-white">{currentUser.profileComplete ? currentUser.name : "Profil létrehozása"}</h2>
+                    {currentUser.verified && <CheckCircle2 className="h-3.5 w-3.5 fill-sky-400/20 text-sky-400" />}
+                  </div>
+                  <p className="text-[10px] font-medium text-pink-300">{currentUser.handle || "Válassz egyedi felhasználónevet"}</p>
+                  <p className="mt-1.5 text-[10px] leading-relaxed text-white/65">{currentUser.bio || "Adj meg profilképet és bemutatkozást, hogy mások felismerjenek az InstaSnapen."}</p>
+                </div>
+
+                <div className="mt-3 grid grid-cols-3 divide-x divide-white/10 rounded-2xl border border-white/5 bg-black/15 py-2 text-center">
+                  <div><p className="text-sm font-black">{currentUser.postsCount}</p><p className="text-[8px] uppercase tracking-wide text-white/35">Bejegyzés</p></div>
+                  <div><p className="text-sm font-black">{currentUser.followersCount}</p><p className="text-[8px] uppercase tracking-wide text-white/35">Követő</p></div>
+                  <div><p className="text-sm font-black">{currentUser.followingCount}</p><p className="text-[8px] uppercase tracking-wide text-white/35">Követve</p></div>
+                </div>
               </div>
-              <p className="text-xs text-white/80 mt-1 leading-relaxed">{currentUser.bio}</p>
-            </div>
+            </section>
+
+            {/* Live wallet overview */}
+            <button
+              type="button"
+              onClick={() => setShowWallet(true)}
+              className="group relative w-full overflow-hidden rounded-[24px] border border-pink-400/20 bg-gradient-to-br from-slate-900 via-fuchsia-950/65 to-violet-950/80 p-3.5 text-left shadow-xl transition active:scale-[.985]"
+            >
+              <div className="pointer-events-none absolute -right-7 -top-8 h-28 w-28 rounded-full bg-pink-500/20 blur-2xl transition group-hover:bg-pink-500/30" />
+              <div className="relative flex items-start justify-between">
+                <div>
+                  <div className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-[.16em] text-pink-200/65"><WalletCards className="h-3.5 w-3.5" /> Live pénztárca</div>
+                  <p className="mt-1 text-2xl font-black tracking-tight">${walletBalance.toLocaleString()}</p>
+                  <p className="mt-0.5 text-[9px] text-white/40">Bankszámla: ${liveBankBalance.toLocaleString()}</p>
+                </div>
+                <span className="flex h-9 w-9 items-center justify-center rounded-2xl bg-gradient-to-br from-pink-500 to-violet-600 text-white shadow-lg shadow-pink-500/20"><ArrowUpRight className="h-4 w-4" /></span>
+              </div>
+              <div className="relative mt-3 grid grid-cols-2 gap-2">
+                <div className="rounded-xl bg-white/5 px-2.5 py-2"><p className="text-[8px] text-white/35">Kapott ajándék</p><p className="text-[10px] font-black text-emerald-300">+${walletSummary.totalReceived.toLocaleString()}</p></div>
+                <div className="rounded-xl bg-white/5 px-2.5 py-2"><p className="text-[8px] text-white/35">Elküldött ajándék</p><p className="text-[10px] font-black text-pink-300">-${walletSummary.totalSent.toLocaleString()}</p></div>
+              </div>
+              <div className="relative mt-2 flex items-center justify-between border-t border-white/5 pt-2 text-[9px] font-bold text-pink-200"><span className="flex items-center gap-1"><CircleDollarSign className="h-3 w-3" /> Feltöltés és előzmények</span><span>Megnyitás →</span></div>
+            </button>
 
             {/* Nexus Fiók SSO Management Section */}
             <div className="p-3 rounded-2xl bg-gradient-to-r from-blue-950/40 via-purple-950/30 to-slate-900/60 border border-blue-500/20 space-y-2.5">
@@ -814,6 +872,13 @@ export function InstaSnapApp({ onBack }: { onBack: () => void }) {
                     </div>
                   </div>
                 ))}
+                {posts.filter((post) => post.ownerId === currentUser.id || (!post.ownerId && post.author.id === currentUser.id)).length === 0 && (
+                  <div className="col-span-3 flex h-28 flex-col items-center justify-center rounded-2xl border border-dashed border-white/10 bg-white/[.02] text-center">
+                    <ImageOff className="mb-2 h-7 w-7 text-white/15" />
+                    <p className="text-[10px] font-bold text-white/55">Még nincs saját bejegyzésed</p>
+                    <button type="button" onClick={() => setShowCreateModal(true)} className="mt-1 text-[9px] font-bold text-pink-400">Első bejegyzés létrehozása</button>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -890,6 +955,9 @@ export function InstaSnapApp({ onBack }: { onBack: () => void }) {
       )}
 
       {showProfileEditor && <ProfileEditorModal onClose={() => setShowProfileEditor(false)} />}
+      <AnimatePresence>
+        {showWallet && <LiveWalletModal onClose={() => setShowWallet(false)} />}
+      </AnimatePresence>
 
       {/* 4. Start Live Stream Prompt */}
       <AnimatePresence>

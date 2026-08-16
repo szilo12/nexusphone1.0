@@ -66,3 +66,21 @@ Config.Music = {
     defaultVolume = 75,
     useXSound = true,
 }
+
+--- InstaSnap tesztkornyezet
+--- Ideiglenesen bekapcsolva: a szerver minden resource-indulaskor letrehoz egy
+--- friss, valodi adatbazisbol mukodo teszt Live-ot. A teszt utan allitsd false-ra.
+Config.InstaSnap = {
+    EnableTestLive = true,
+    TestLive = {
+        StreamerIdentifier = 'nexus_test_live_host',
+        PhoneNumber = '555-LIVE',
+        Username = 'nexus_live',
+        Name = 'Nexus Live Studio',
+        AvatarUrl = 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400&auto=format&fit=crop&q=80',
+        PreviewUrl = 'https://images.unsplash.com/photo-1492684223066-81342ee5ff30?w=1200&auto=format&fit=crop&q=85',
+        Title = 'TESZT ELO - chat, ajandekok es egyenleg proba',
+        Category = 'Nexus tesztstudio',
+        Viewers = 247,
+    }
+}

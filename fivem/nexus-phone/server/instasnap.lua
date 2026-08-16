@@ -1,4 +1,5 @@
 local instaSchemaReady = false
+local instaTestLiveId = ('nexus_test_live_%d'):format(os.time())
 
 local INSTA_SCHEMA = {
     [[CREATE TABLE IF NOT EXISTS `phone_instasnap_users` (
@@ -124,6 +125,13 @@ local INSTA_SCHEMA = {
         `identifier` VARCHAR(64) NOT NULL, `balance` BIGINT NOT NULL DEFAULT 0,
         `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         PRIMARY KEY (`identifier`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci]],
+    [[CREATE TABLE IF NOT EXISTS `phone_instasnap_wallet_transactions` (
+        `id` VARCHAR(64) NOT NULL, `identifier` VARCHAR(64) NOT NULL,
+        `amount` BIGINT NOT NULL, `transaction_type` VARCHAR(32) NOT NULL,
+        `description` VARCHAR(255) NOT NULL, `counterparty_identifier` VARCHAR(64) DEFAULT NULL,
+        `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (`id`), KEY `idx_wallet_user` (`identifier`,`created_at`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci]]
 }
 
@@ -187,6 +195,75 @@ local function instaWaitForSchema()
     return instaSchemaReady
 end
 
+local function instaTestLiveSettings()
+    local root = type(Config.InstaSnap) == 'table' and Config.InstaSnap or {}
+    local settings = type(root.TestLive) == 'table' and root.TestLive or {}
+    return root.EnableTestLive == true, {
+        streamerIdentifier = instaId(settings.StreamerIdentifier) or 'nexus_test_live_host',
+        phoneNumber = instaText(settings.PhoneNumber or '555-LIVE', 32),
+        username = instaText(settings.Username or 'nexus_live', 42),
+        name = instaText(settings.Name or 'Nexus Live Studio', 96),
+        avatarUrl = instaUrl(settings.AvatarUrl),
+        previewUrl = instaUrl(settings.PreviewUrl),
+        title = instaText(settings.Title or 'TESZT ELO - chat es ajandek proba', 255),
+        category = instaText(settings.Category or 'Nexus tesztstudio', 128),
+        viewers = math.max(1, math.floor(instaNumber(settings.Viewers, 247))),
+    }
+end
+
+local function instaInitializeTestLive()
+    local enabled, test = instaTestLiveSettings()
+
+    -- A korabbi, resource-restart elotti tesztadast mindig lezarjuk. Igy minden
+    -- inditas tiszta chatet es friss kezdési idot kap, torles nelkul.
+    MySQL.update.await([[
+        UPDATE `phone_instasnap_lives`
+        SET `is_live` = 0, `ended_at` = COALESCE(`ended_at`, NOW())
+        WHERE `streamer_identifier` = ? AND `is_live` = 1
+    ]], { test.streamerIdentifier })
+
+    if not enabled then return end
+
+    MySQL.prepare.await([[
+        INSERT INTO `phone_instasnap_users`
+            (`identifier`,`phone_number`,`username`,`name`,`avatar_url`,`bio`,`verified`,`is_business`,`followers_count`,`following_count`)
+        VALUES (?, ?, ?, ?, ?, ?, 1, 0, 12840, 84)
+        ON DUPLICATE KEY UPDATE
+            `phone_number` = VALUES(`phone_number`), `username` = VALUES(`username`),
+            `name` = VALUES(`name`), `avatar_url` = VALUES(`avatar_url`),
+            `bio` = VALUES(`bio`), `verified` = 1, `is_business` = 0
+    ]], {
+        test.streamerIdentifier, test.phoneNumber, test.username, test.name, test.avatarUrl,
+        'Ideiglenes Nexus teszt Live. A chat, az egyenlegfeltoltes es az ajandekanimaciok itt biztonsagosan kiprobalhatok.'
+    })
+    MySQL.prepare.await([[
+        INSERT INTO `phone_instasnap_profile_settings` (`identifier`,`profile_completed`,`anonymous_mode`)
+        VALUES (?, 1, 0) ON DUPLICATE KEY UPDATE `profile_completed` = 1, `anonymous_mode` = 0
+    ]], { test.streamerIdentifier })
+    MySQL.insert.await('INSERT IGNORE INTO `phone_instasnap_wallets` (`identifier`,`balance`) VALUES (?, 0)', { test.streamerIdentifier })
+    MySQL.insert.await([[
+        INSERT INTO `phone_instasnap_lives`
+            (`id`,`streamer_identifier`,`title`,`category`,`viewers_count`,`is_live`,`started_at`,`ended_at`)
+        VALUES (?, ?, ?, ?, ?, 1, NOW(), NULL)
+    ]], { instaTestLiveId, test.streamerIdentifier, test.title, test.category, test.viewers })
+
+    local welcomeMessages = {
+        'Sziasztok! Ez a kapcsolhato Nexus tesztadas.',
+        'Irjatok a chatbe, kuldjetek sziveket vagy nyissatok meg az ajandekpanelt.',
+        'Ha nincs Live-egyenleg, a feltoltesi ablak automatikusan megjelenik.',
+    }
+    for index, message in ipairs(welcomeMessages) do
+        MySQL.insert.await([[
+            INSERT INTO `phone_instasnap_live_messages`
+                (`id`,`live_id`,`author_identifier`,`message_text`,`created_at`)
+            VALUES (?, ?, ?, ?, DATE_ADD(NOW(), INTERVAL ? SECOND))
+        ]], {
+            ('%s_welcome_%d'):format(instaTestLiveId, index), instaTestLiveId,
+            test.streamerIdentifier, message, index - 3
+        })
+    end
+end
+
 CreateThread(function()
     while GetResourceState('oxmysql') ~= 'started' do Wait(250) end
     local ok, err = pcall(function()
@@ -196,6 +273,7 @@ CreateThread(function()
         for _, tag in ipairs({ '#LosSantos', '#InstaSnap', '#CarMeet', '#NightDrive', '#CasinoVIP', '#Roleplay', '#LSPD' }) do
             MySQL.insert.await('INSERT IGNORE INTO `phone_instasnap_hashtags` (`tag`) VALUES (?)', { tag })
         end
+        instaInitializeTestLive()
     end)
     instaSchemaReady = ok
     if ok then
@@ -259,7 +337,7 @@ local function instaEnsureUser(src, data)
 
     local name = instaText(profile.name or profile.displayName, 96)
     if name == '' then name = username end
-    local avatar = instaUrl(profile.avatar or profile.avatarUrl) or 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=400'
+    local avatar = instaUrl(profile.avatar or profile.avatarUrl) or ''
     local bio = instaText(profile.bio, 1000)
     local category = instaText(profile.businessCategory, 64)
     local hours = instaText(profile.businessHours, 128)
@@ -308,6 +386,7 @@ local function instaLoadFeed(src, profileData)
         return
     end
 
+    local testLiveEnabled, testLive = instaTestLiveSettings()
     local userRows = MySQL.query.await([[
         SELECT u.*, COALESCE(ps.profile_completed, 0) AS profile_completed,
             COALESCE(ps.anonymous_mode, 0) AS anonymous_mode,
@@ -315,8 +394,10 @@ local function instaLoadFeed(src, profileData)
             EXISTS(SELECT 1 FROM `phone_instasnap_follows` f WHERE f.follower_identifier = ? AND f.following_identifier = u.identifier) AS is_following
         FROM `phone_instasnap_users` u
         LEFT JOIN `phone_instasnap_profile_settings` ps ON ps.identifier = u.identifier
+        WHERE u.identifier NOT IN ('faction_lspd', 'faction_casino', 'biz_burgershot', 'biz_bennys')
+            AND (? = 1 OR u.identifier <> ?)
         ORDER BY u.verified DESC, u.followers_count DESC, u.created_at DESC LIMIT 250
-    ]], { viewer }) or {}
+    ]], { viewer, testLiveEnabled and 1 or 0, testLive.streamerIdentifier }) or {}
 
     local users, userMap = {}, {}
     for _, row in ipairs(userRows) do
@@ -446,10 +527,12 @@ local function instaLoadFeed(src, profileData)
     for _, row in ipairs(liveRows) do
         local streamer = userMap[tostring(row.streamer_identifier)]
         if streamer then
+            local isTestLive = testLiveEnabled and tostring(row.streamer_identifier) == testLive.streamerIdentifier
             local live = {
                 id = tostring(row.id), streamer = streamer, title = row.title, category = row.category,
                 viewersCount = instaNumber(row.viewers_count, 1), isLive = true, chatMessages = {},
-                totalTips = instaNumber(row.total_tips), startedAt = row.started_at_text or 'Most'
+                totalTips = instaNumber(row.total_tips), startedAt = row.started_at_text or 'Most',
+                isTest = isTestLive, streamPreviewUrl = isTestLive and testLive.previewUrl or nil
             }
             lives[#lives + 1] = live
             liveMap[live.id] = live
@@ -464,7 +547,9 @@ local function instaLoadFeed(src, profileData)
 
     local messageRows = MySQL.query.await([[
         SELECT m.*, DATE_FORMAT(m.created_at, '%H:%i') AS created_at_text
-        FROM `phone_instasnap_live_messages` m ORDER BY m.created_at ASC LIMIT 500
+        FROM `phone_instasnap_live_messages` m
+        INNER JOIN `phone_instasnap_lives` l ON l.id = m.live_id AND l.is_live = 1
+        ORDER BY m.created_at ASC LIMIT 500
     ]]) or {}
     for _, row in ipairs(messageRows) do
         local live = liveMap[tostring(row.live_id)]
@@ -480,11 +565,40 @@ local function instaLoadFeed(src, profileData)
 
     local walletBalance = MySQL.scalar.await('SELECT `balance` FROM `phone_instasnap_wallets` WHERE `identifier` = ? LIMIT 1', { viewer })
     local bankBalance = Bridge and Bridge.GetBankBalance and Bridge.GetBankBalance(src) or 0
+    local walletTransactionRows = MySQL.query.await([[
+        SELECT t.*, u.`username` AS counterparty_username,
+            DATE_FORMAT(t.created_at, '%Y.%m.%d. %H:%i') AS created_at_text
+        FROM `phone_instasnap_wallet_transactions` t
+        LEFT JOIN `phone_instasnap_users` u ON u.identifier = t.counterparty_identifier
+        WHERE t.identifier = ? ORDER BY t.created_at DESC LIMIT 30
+    ]], { viewer }) or {}
+    local walletTransactions = {}
+    for _, transaction in ipairs(walletTransactionRows) do
+        walletTransactions[#walletTransactions + 1] = {
+            id = tostring(transaction.id), amount = instaNumber(transaction.amount),
+            type = transaction.transaction_type, description = transaction.description,
+            counterparty = transaction.counterparty_username,
+            timestamp = transaction.created_at_text or 'Most'
+        }
+    end
+    local walletSummaryRow = MySQL.single.await([[
+        SELECT
+            COALESCE(SUM(CASE WHEN transaction_type = 'gift_sent' THEN ABS(amount) ELSE 0 END), 0) AS total_sent,
+            COALESCE(SUM(CASE WHEN transaction_type = 'gift_received' THEN amount ELSE 0 END), 0) AS total_received,
+            COALESCE(SUM(CASE WHEN transaction_type = 'topup' THEN amount ELSE 0 END), 0) AS total_topped_up
+        FROM `phone_instasnap_wallet_transactions` WHERE identifier = ?
+    ]], { viewer }) or {}
 
     TriggerClientEvent('nexus-phone:instasnap:feed', src, {
         posts = posts, stories = stories, lives = lives, users = users, hashtags = hashtags,
         currentUser = userMap[viewer], phoneId = viewer,
-        walletBalance = instaNumber(walletBalance), bankBalance = instaNumber(bankBalance)
+        walletBalance = instaNumber(walletBalance), bankBalance = instaNumber(bankBalance),
+        walletTransactions = walletTransactions,
+        walletSummary = {
+            totalSent = instaNumber(walletSummaryRow.total_sent),
+            totalReceived = instaNumber(walletSummaryRow.total_received),
+            totalToppedUp = instaNumber(walletSummaryRow.total_topped_up)
+        }
     })
 end
 
@@ -874,6 +988,11 @@ RegisterNetEvent('nexus-phone:instasnap:topUpWallet', function(data)
         end
 
         local newBalance = MySQL.scalar.await('SELECT `balance` FROM `phone_instasnap_wallets` WHERE `identifier` = ?', { identifier })
+        MySQL.insert.await([[
+            INSERT INTO `phone_instasnap_wallet_transactions`
+                (`id`,`identifier`,`amount`,`transaction_type`,`description`)
+            VALUES (?, ?, ?, 'topup', ?)
+        ]], { instaRandomId('wallet_topup'), identifier, amount, 'Live-egyenleg feltöltés' })
         TriggerClientEvent('nexus-phone:bankTransaction', src, {
             id = instaRandomId('instasnap_topup'), label = 'InstaSnap Live egyenleg feltöltés', amount = -amount
         })
@@ -888,6 +1007,7 @@ RegisterNetEvent('nexus-phone:instasnap:sendTip', function(data)
         local amount = math.max(0, math.min(1000000, math.floor(instaNumber(data.amount))))
         if not liveId or amount <= 0 then return end
         local gift = instaText(data.giftName, 96)
+        local messageId = instaId(data.messageId) or instaRandomId('live_tip')
 
         local live = MySQL.single.await('SELECT `streamer_identifier` FROM `phone_instasnap_lives` WHERE `id` = ? AND `is_live` = 1 LIMIT 1', { liveId })
         local currentBalance = MySQL.scalar.await('SELECT `balance` FROM `phone_instasnap_wallets` WHERE `identifier` = ?', { identifier })
@@ -911,14 +1031,25 @@ RegisterNetEvent('nexus-phone:instasnap:sendTip', function(data)
                 INSERT INTO `phone_instasnap_live_messages`
                     (`id`,`live_id`,`author_identifier`,`message_text`,`is_tip`,`tip_amount`,`tip_gift`)
                 VALUES (?, ?, ?, ?, 1, ?, NULLIF(?, ''))
-            ]], { instaRandomId('live_tip'), liveId, identifier, 'Ajándékot küldött: ' .. gift, amount, gift })
+            ]], { messageId, liveId, identifier, 'Ajándékot küldött: ' .. gift, amount, gift })
             MySQL.prepare.await([[
                 INSERT INTO `phone_instasnap_wallets` (`identifier`,`balance`) VALUES (?, ?)
                 ON DUPLICATE KEY UPDATE `balance` = `balance` + VALUES(`balance`)
             ]], { tostring(live.streamer_identifier), amount })
+            MySQL.insert.await([[
+                INSERT INTO `phone_instasnap_wallet_transactions`
+                    (`id`,`identifier`,`amount`,`transaction_type`,`description`,`counterparty_identifier`)
+                VALUES (?, ?, ?, 'gift_sent', ?, ?)
+            ]], { instaRandomId('gift_sent'), identifier, -amount, gift ~= '' and gift or 'Live-ajándék', tostring(live.streamer_identifier) })
+            MySQL.insert.await([[
+                INSERT INTO `phone_instasnap_wallet_transactions`
+                    (`id`,`identifier`,`amount`,`transaction_type`,`description`,`counterparty_identifier`)
+                VALUES (?, ?, ?, 'gift_received', ?, ?)
+            ]], { instaRandomId('gift_received'), tostring(live.streamer_identifier), amount, gift ~= '' and gift or 'Live-ajándék', identifier })
         end)
         if not inserted then
             MySQL.update.await('UPDATE `phone_instasnap_wallets` SET `balance` = `balance` + ? WHERE `identifier` = ?', { amount, identifier })
+            MySQL.update.await('UPDATE `phone_instasnap_wallets` SET `balance` = GREATEST(0, `balance` - ?) WHERE `identifier` = ?', { amount, tostring(live.streamer_identifier) })
             error(insertError)
         end
 

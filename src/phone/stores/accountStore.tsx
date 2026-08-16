@@ -28,40 +28,8 @@ export interface NexusAccount {
   followingCount?: number;
 }
 
-const DEFAULT_ACCOUNTS: NexusAccount[] = [
-  {
-    id: "acc_john_doe",
-    username: "johndoe",
-    displayName: "John Doe",
-    email: "johndoe@nexus.ls",
-    avatarUrl: "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=400&auto=format&fit=crop&q=80",
-    bio: "🌴 Los Santos lakos | Fotós & Autórajongó | NexusPhone 15 Pro",
-    phoneNumber: "555-0199",
-    verified: false,
-    isBusiness: false,
-    createdAt: new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString(),
-    lastLoginAt: new Date().toISOString(),
-    postsCount: 3,
-    followersCount: 1240,
-    followingCount: 340,
-  },
-  {
-    id: "acc_lspd",
-    username: "lspd_official",
-    displayName: "Los Santos Police Dept.",
-    email: "contact@lspd.ls",
-    avatarUrl: "https://images.unsplash.com/photo-1589829545856-d10d557cf95f?w=400&auto=format&fit=crop&q=80",
-    bio: "🛡️ Védünk és Szolgálunk. Bűnmegelőzés, toborzás és közbiztonsági felhívások.",
-    phoneNumber: "911",
-    verified: true,
-    isBusiness: true,
-    createdAt: new Date(Date.now() - 120 * 24 * 3600 * 1000).toISOString(),
-    lastLoginAt: new Date().toISOString(),
-    postsCount: 320,
-    followersCount: 114000,
-    followingCount: 12,
-  },
-];
+const DEFAULT_ACCOUNTS: NexusAccount[] = [];
+const LEGACY_TEST_ACCOUNT_IDS = new Set(["acc_john_doe", "acc_lspd"]);
 
 interface AccountContextType {
   activeAccount: NexusAccount | null;
@@ -102,8 +70,8 @@ export function AccountProvider({ children }: { children: ReactNode }) {
     try {
       const stored = localStorage.getItem(STORAGE_KEY_SAVED);
       if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        const parsed = JSON.parse(stored) as NexusAccount[];
+        if (Array.isArray(parsed)) return parsed.filter((account) => !LEGACY_TEST_ACCOUNT_IDS.has(account.id));
       }
     } catch {}
     return DEFAULT_ACCOUNTS;
@@ -113,7 +81,8 @@ export function AccountProvider({ children }: { children: ReactNode }) {
     try {
       const stored = localStorage.getItem(STORAGE_KEY_ACTIVE);
       if (stored) {
-        return JSON.parse(stored);
+        const parsed = JSON.parse(stored) as NexusAccount;
+        if (parsed?.id && !LEGACY_TEST_ACCOUNT_IDS.has(parsed.id)) return parsed;
       }
     } catch {}
     return DEFAULT_ACCOUNTS[0] || null;
