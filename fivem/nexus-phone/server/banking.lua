@@ -12,6 +12,8 @@ local BANK_RESOURCE_LABELS = {
 }
 
 local requestCooldowns = {}
+local moneyNotificationDedup = {}
+local observedBalances = {}
 
 local function bankingConfig()
     return type(Config.Banking) == 'table' and Config.Banking or {}
@@ -291,14 +293,6 @@ local function performTransfer(src, data)
         return false, 'A fogadó bankja elutasította az átutalást; az összeg visszakerült.'
     end
 
-    TriggerClientEvent('nexus-phone:bankTransaction', targetSource, {
-        id = 'incoming-' .. tostring(os.time()),
-        label = 'Átutalás érkezett: ' .. tostring(sourceName), amount = amount,
-    })
-    TriggerClientEvent('nexus-phone:notification', targetSource, {
-        appId = 'bank', title = 'Pénz érkezett',
-        body = ('$%s érkezett tőle: %s'):format(amount, tostring(sourceName)), time = os.date('%H:%M')
-    })
     return true, ('$%s sikeresen átutalva neki: %s'):format(amount, tostring(targetName or targetCitizenId))
 end
 
@@ -438,6 +432,365 @@ local function performBusinessMove(src, data, deposit)
     return true, ('$%s kivéve a céges számláról.'):format(amount)
 end
 
+local function bankNotificationConfig()
+    local cfg = bankingConfig()
+    return type(cfg.Notifications) == 'table' and cfg.Notifications or {}
+end
+
+local function containsText(haystack, needles)
+    haystack = tostring(haystack or ''):lower()
+    for _, needle in ipairs(needles) do
+        if haystack:find(tostring(needle):lower(), 1, true) then return true end
+    end
+    return false
+end
+
+local function moneyWithSeparators(value)
+    local number = math.floor(math.abs(tonumber(value) or 0))
+    local text = tostring(number)
+    while true do
+        local replaced, count = text:gsub('^(%-?%d+)(%d%d%d)', '%1,%2')
+        text = replaced
+        if count == 0 then break end
+    end
+    return '$' .. text
+end
+
+local function cleanReason(reason)
+    reason = tostring(reason or ''):gsub('[%c]', ' '):gsub('^%s+', ''):gsub('%s+$', '')
+    if #reason > 96 then reason = reason:sub(1, 96) end
+    return reason
+end
+
+local function shouldIgnoreReason(reason)
+    local cfg = bankNotificationConfig()
+    for _, ignored in ipairs(cfg.IgnoreReasons or {}) do
+        if tostring(reason or ''):lower() == tostring(ignored):lower() then return true end
+    end
+    return false
+end
+
+local function currentMoneyBalance(src, moneyType)
+    if moneyType == 'bank' then
+        -- GetBankBalance returns balance and providerName. Passing both return
+        -- values directly to tonumber made providerName the numeric-base argument.
+        local balance = Bridge.GetBankBalance(src)
+        return tonumber(balance)
+    elseif moneyType == 'cash' then
+        return tonumber(Bridge.GetCashBalance(src))
+    end
+
+    if moneyType == 'crypto' then
+        if Bridge.FrameworkName == 'qbox' and GetResourceState('qbx_core') == 'started' then
+            local ok, player = pcall(function() return exports.qbx_core:GetPlayer(src) end)
+            return ok and player and player.PlayerData and player.PlayerData.money and tonumber(player.PlayerData.money.crypto) or nil
+        elseif Bridge.FrameworkName == 'qbcore' and GetResourceState('qb-core') == 'started' then
+            local ok, core = pcall(function() return exports['qb-core']:GetCoreObject() end)
+            local player = ok and core and core.Functions and core.Functions.GetPlayer(src)
+            return player and player.PlayerData and player.PlayerData.money and tonumber(player.PlayerData.money.crypto) or nil
+        end
+    end
+    return nil
+end
+
+local function configuredReasonMatch(reasonLower, configured, fallback)
+    local list = type(configured) == 'table' and configured or fallback
+    return containsText(reasonLower, list or {})
+end
+
+local function isUnknownMoneyReason(reasonLower)
+    return reasonLower == '' or reasonLower == 'unknown' or reasonLower == 'not provided'
+        or reasonLower == 'not_provided' or reasonLower == 'n/a'
+end
+
+local function classifyMoneyChange(src, moneyType, operation, reason, direction, amount)
+    local lower = tostring(reason or ''):lower()
+    local notificationConfig = bankNotificationConfig()
+    local profile = Bridge.GetPlayerBankProfile(src)
+    local incoming = direction == 'in'
+    local category, title, description
+
+    local isUnknown = isUnknownMoneyReason(lower)
+    local salaryReasons = notificationConfig.SalaryReasons
+    local adminReasons = notificationConfig.AdminReasons
+
+    -- Ismeretlen banki jóváírást NEM szabad alapból fizetésnek nevezni.
+    -- A Qbox /givemoney parancsa ok nélkül hívja az AddMoney-t, ezért az is
+    -- "unknown" reason-nel érkezhet. Csak explicit salary reason, vagy opcionálisan
+    -- a job payment összegével pontosan egyező unknown jóváírás számít munkabérnek.
+    local unknownSalary = false
+    if incoming and moneyType == 'bank' and isUnknown then
+        if notificationConfig.TreatUnknownBankIncomeAsSalary == true then
+            unknownSalary = true
+        elseif notificationConfig.DetectUnknownSalaryByJobPayment ~= false then
+            local jobPayment = tonumber(profile and profile.jobPayment) or 0
+            local incomingAmount = math.abs(math.floor(tonumber(amount) or 0))
+            unknownSalary = jobPayment > 0 and incomingAmount == math.floor(jobPayment)
+        end
+    end
+
+    -- Az admin szabály legyen a salary előtt, hogy pl. "admin-givemoney" soha ne
+    -- változzon munkabérré még akkor sem, ha az összeg véletlenül egyezik.
+    if configuredReasonMatch(lower, adminReasons, {
+        'admin', 'admin-givemoney', 'admin_givemoney',
+        'givemoney', 'give money', 'addmoney', 'setmoney'
+    }) then
+        category = 'admin'
+        title = incoming and 'Egyenleg jóváírva' or 'Egyenleg módosítva'
+        description = 'Adminisztrátori módosítás'
+    elseif unknownSalary or configuredReasonMatch(lower, salaryReasons, {
+        'paycheck', 'salary', 'payroll', 'wage',
+        'job-paycheck', 'job_paycheck', 'job salary',
+        'munkabér', 'munkaber'
+    }) then
+        category = 'salary'
+        title = 'Fizetés érkezett'
+        description = profile and profile.jobLabel and profile.jobLabel ~= '' and profile.jobLabel or 'Munkabér'
+    elseif containsText(lower, { 'refund', 'reimburse', 'visszatér', 'visszater' }) then
+        category = 'refund'; title = 'Visszatérítés érkezett'; description = 'Visszatérítés'
+    elseif containsText(lower, { 'fine', 'ticket', 'penalty', 'bírság', 'birsag' }) then
+        category = 'fine'; title = incoming and 'Bírság jóváírás' or 'Bírság levonva'; description = 'Bírság'
+    elseif containsText(lower, { 'invoice', 'bill', 'számla', 'szamla' }) then
+        category = 'invoice'; title = incoming and 'Számla jóváírás' or 'Számla kifizetve'; description = 'Számla'
+    elseif containsText(lower, { 'transfer', 'átutal', 'atutal', 'banktransfer' }) then
+        category = incoming and 'transfer_in' or 'transfer_out'
+        title = incoming and 'Átutalás érkezett' or 'Átutalás elküldve'
+        description = incoming and 'Bejövő átutalás' or 'Kimenő átutalás'
+    elseif containsText(lower, { 'cash deposit', 'készpénz befiz', 'keszpenz befiz' }) then
+        category = 'cash_deposit'; title = 'Készpénz befizetve'; description = 'Készpénz befizetés'
+    elseif containsText(lower, { 'cash withdraw', 'cash withdrawal', 'készpénzfelvét', 'keszpenzfelvet' }) then
+        category = 'cash_withdraw'; title = 'Készpénzfelvétel'; description = 'Készpénzfelvétel'
+    elseif containsText(lower, { 'savings', 'megtakarítás', 'megtakaritas' }) then
+        category = 'savings'; title = incoming and 'Megtakarításból érkezett' or 'Megtakarításba átvezetve'; description = 'Megtakarítás'
+    elseif containsText(lower, { 'business', 'company', 'céges', 'ceges' }) then
+        category = 'business'; title = incoming and 'Céges jóváírás' or 'Céges tranzakció'; description = 'Céges számla'
+    elseif containsText(lower, { 'vehicle', 'dealership', 'vehicleshop', 'car purchase', 'jármű', 'jarmu', 'autó', 'auto' }) then
+        category = 'vehicle'; title = incoming and 'Jármű tranzakció jóváírás' or 'Járművásárlás'; description = 'Jármű tranzakció'
+    elseif containsText(lower, { 'house', 'property', 'realestate', 'ingatlan', 'ház', 'haz' }) then
+        category = 'property'; title = incoming and 'Ingatlan jóváírás' or 'Ingatlan tranzakció'; description = 'Ingatlan'
+    elseif containsText(lower, { 'tax', 'adó', 'ado' }) then
+        category = 'tax'; title = incoming and 'Adó-visszatérítés' or 'Adóterhelés'; description = 'Adó'
+    elseif containsText(lower, { 'tip', 'borravaló', 'borravalo' }) then
+        category = 'tip'; title = incoming and 'Borravaló érkezett' or 'Borravaló elküldve'; description = 'Borravaló'
+    elseif containsText(lower, { 'gift', 'ajándék', 'ajandek' }) then
+        category = 'gift'; title = incoming and 'Ajándék érkezett' or 'Ajándék elküldve'; description = 'Ajándék'
+    elseif containsText(lower, { 'purchase', 'payment', 'shop', 'store', 'buy', 'card', 'vásárlás', 'vasarlas', 'fizetés', 'fizetes' }) then
+        category = 'purchase'; title = incoming and 'Jóváírás' or 'Kártyás vásárlás'; description = 'Vásárlás'
+    else
+        category = incoming and 'income' or 'expense'
+        if moneyType == 'cash' then
+            title = incoming and 'Készpénz érkezett' or 'Készpénz csökkent'
+            description = 'Készpénz'
+        elseif moneyType == 'crypto' then
+            title = incoming and 'Kripto jóváírás' or 'Kripto terhelés'
+            description = 'Kripto'
+        else
+            title = incoming and 'Jóváírás érkezett' or 'Banki terhelés'
+            description = incoming and 'Bankszámla jóváírás' or 'Bankszámla terhelés'
+        end
+    end
+
+    local cleaned = cleanReason(reason)
+    local genericReasons = {
+        paycheck = true, salary = true, payroll = true, wage = true,
+        refund = true, transfer = true, banktransfer = true,
+        purchase = true, payment = true, bill = true, invoice = true,
+        fine = true, tax = true, tip = true, gift = true,
+        admin = true, givemoney = true, addmoney = true, setmoney = true,
+        ['admin-givemoney'] = true, ['admin_givemoney'] = true,
+        ['external-balance-change'] = true, unknown = true,
+        ['not provided'] = true, ['not_provided'] = true,
+    }
+    if cleaned ~= '' and not genericReasons[cleaned:lower()] then
+        description = cleaned
+    end
+    return category, title, description
+end
+
+local function initializeObservedBalances(src)
+    src = tonumber(src)
+    if not src or not GetPlayerName(src) then return end
+    observedBalances[src] = observedBalances[src] or {}
+    observedBalances[src].bank = currentMoneyBalance(src, 'bank')
+    observedBalances[src].cash = currentMoneyBalance(src, 'cash')
+    observedBalances[src].crypto = currentMoneyBalance(src, 'crypto')
+end
+
+local function processObservedMoneyChange(src, moneyType, amount, operation, reason, origin, knownBalance)
+    src = tonumber(src)
+    moneyType = tostring(moneyType or ''):lower()
+    operation = tostring(operation or ''):lower()
+    reason = cleanReason(reason)
+    if not src or not GetPlayerName(src) then return false end
+
+    local cfg = bankNotificationConfig()
+    if cfg.Enabled == false then return false end
+    if moneyType == 'bank' and cfg.Bank == false then return false end
+    if moneyType == 'cash' and cfg.Cash ~= true then return false end
+    if moneyType == 'crypto' and cfg.Crypto ~= true then return false end
+    if moneyType ~= 'bank' and moneyType ~= 'cash' and moneyType ~= 'crypto' then return false end
+    if shouldIgnoreReason(reason) then return false end
+
+    observedBalances[src] = observedBalances[src] or {}
+    local previousBalance = observedBalances[src][moneyType]
+    local currentBalance = tonumber(knownBalance)
+    if currentBalance == nil then currentBalance = currentMoneyBalance(src, moneyType) end
+
+    local signedDelta
+    amount = math.abs(math.floor(tonumber(amount) or 0))
+    if operation == 'add' then
+        signedDelta = amount
+    elseif operation == 'remove' then
+        signedDelta = -amount
+    elseif operation == 'set' then
+        if cfg.NotifySetOperations == false or previousBalance == nil or currentBalance == nil then
+            observedBalances[src][moneyType] = currentBalance or previousBalance
+            return false
+        end
+        signedDelta = currentBalance - previousBalance
+        amount = math.abs(math.floor(signedDelta))
+    else
+        return false
+    end
+
+    if currentBalance ~= nil then
+        observedBalances[src][moneyType] = currentBalance
+    elseif previousBalance ~= nil then
+        observedBalances[src][moneyType] = previousBalance + signedDelta
+        currentBalance = observedBalances[src][moneyType]
+    end
+
+    local minimum = math.max(0, tonumber(cfg.MinimumAmount) or 1)
+    if amount < minimum or signedDelta == 0 then return false end
+
+    local direction = signedDelta > 0 and 'in' or 'out'
+    local dedupeKey = table.concat({ tostring(src), moneyType, direction, tostring(amount), reason }, '|')
+    local now = GetGameTimer()
+    local dedupeMs = math.max(100, tonumber(cfg.DedupeMs) or 900)
+    if moneyNotificationDedup[dedupeKey] and now - moneyNotificationDedup[dedupeKey] < dedupeMs then
+        return false
+    end
+    moneyNotificationDedup[dedupeKey] = now
+
+    local category, title, description = classifyMoneyChange(src, moneyType, operation, reason, direction, amount)
+    local signedText = (direction == 'in' and '+' or '−') .. moneyWithSeparators(amount)
+    local body = signedText .. ' • ' .. description
+    if cfg.ShowBalance ~= false and currentBalance ~= nil then
+        body = body .. ' • Egyenleg: ' .. moneyWithSeparators(currentBalance)
+    end
+
+    -- Külső és frameworkből érkező mozgást is felveszünk a telefon tranzakciós történetébe.
+    Bridge.RecordBankTransaction(src, amount, direction, description)
+
+    if NexusPhonePushNotification then
+        NexusPhonePushNotification(src, {
+            appId = 'bank',
+            title = title,
+            body = body,
+            tile = direction == 'in' and 'bg-gradient-to-br from-emerald-500 to-teal-600' or 'bg-gradient-to-br from-rose-500 to-orange-600',
+            persist = cfg.Persist ~= false,
+            historyLimit = tonumber(cfg.HistoryLimit) or 50,
+            payload = {
+                type = 'money_change',
+                category = category,
+                moneyType = moneyType,
+                direction = direction,
+                amount = amount,
+                balance = currentBalance,
+                reason = reason,
+                origin = origin,
+            },
+        })
+    else
+        TriggerClientEvent('nexus-phone:notification', src, {
+            appId = 'bank', title = title, body = body,
+            time = os.date('%H:%M'),
+            tile = direction == 'in' and 'bg-emerald-600' or 'bg-rose-600',
+        })
+    end
+
+    if cfg.RefreshBankApp ~= false then
+        TriggerClientEvent('nexus-phone:bank:moneyChanged', src, {
+            moneyType = moneyType,
+            direction = direction,
+            amount = amount,
+            balance = currentBalance,
+            reason = reason,
+            category = category,
+            title = title,
+            description = description,
+            provider = Bridge.GetBankProviderName(),
+            occurredAt = os.time(),
+        })
+
+        -- Send an authoritative snapshot too. This keeps the UI correct even
+        -- when an external bank does not expose its own client transaction event.
+        local dataOk, bankData = pcall(buildBankData, src)
+        if dataOk and bankData then
+            TriggerClientEvent('nexus-phone:bank:dataUpdated', src, bankData)
+        end
+    end
+
+    return true
+end
+
+-- Qbox/QBCore hivatalos, szerveroldali (nem hálózati) pénzváltozás eseménye.
+AddEventHandler('QBCore:Server:OnMoneyChange', function(playerSource, moneyType, amount, operation, reason)
+    processObservedMoneyChange(playerSource, moneyType, amount, operation, reason, 'framework')
+end)
+
+-- A Nexus saját bridge-e ezt hívja custom/PEFCL/ESX és saját bankműveleteknél is.
+AddEventHandler('nexus-phone:bank:observedMoneyChange', function(playerSource, moneyType, amount, operation, reason, origin)
+    processObservedMoneyChange(playerSource, moneyType, amount, operation, reason, origin or 'bridge')
+end)
+
+RegisterNetEvent('QBCore:Server:OnPlayerLoaded', function()
+    local src = source
+    SetTimeout(1200, function() initializeObservedBalances(src) end)
+end)
+
+AddEventHandler('playerJoining', function()
+    local src = source
+    SetTimeout(2500, function() initializeObservedBalances(src) end)
+end)
+
+-- Külső bank resource-okhoz publikus szerver export: ha saját tranzakciós eventjük van,
+-- ezzel pontos okkal tudják átadni a változást polling helyett.
+exports('NotifyMoneyChange', function(playerSource, moneyType, amount, operation, reason)
+    return processObservedMoneyChange(playerSource, moneyType, amount, operation, reason, 'external-export')
+end)
+
+-- Fallback azokhoz a bankokhoz, amelyek közvetlenül módosítják a saját egyenlegüket és
+-- nem publikálnak Qbox/QBCore money eventet. Első mintavétel csak cache-t épít, nem jelez.
+CreateThread(function()
+    while true do
+        local poll = bankNotificationConfig().FallbackPoll or {}
+        local interval = math.max(1000, tonumber(poll.Interval) or 5000)
+        Wait(interval)
+        if bankNotificationConfig().Enabled ~= false and poll.Enabled ~= false then
+            for _, playerId in ipairs(GetPlayers()) do
+                local src = tonumber(playerId)
+                if src and GetPlayerName(src) then
+                    observedBalances[src] = observedBalances[src] or {}
+                    local currentBank = currentMoneyBalance(src, 'bank')
+                    local previousBank = observedBalances[src].bank
+                    if currentBank ~= nil then
+                        if previousBank == nil then
+                            observedBalances[src].bank = currentBank
+                        elseif currentBank ~= previousBank then
+                            local delta = currentBank - previousBank
+                            processObservedMoneyChange(
+                                src, 'bank', math.abs(delta), delta > 0 and 'add' or 'remove',
+                                'external-balance-change', 'balance-poll', currentBank
+                            )
+                        end
+                    end
+                end
+            end
+        end
+    end
+end)
+
 local function executeAction(src, action, data)
     if action == 'getData' or action == 'refresh' then return true, 'Frissítve.' end
     if action == 'transfer' then return performTransfer(src, data) end
@@ -483,6 +836,7 @@ end)
 
 AddEventHandler('playerDropped', function()
     requestCooldowns[source] = nil
+    observedBalances[source] = nil
 end)
 
 MySQL.ready(function()
@@ -500,4 +854,14 @@ MySQL.ready(function()
             INDEX `idx_nexus_phone_bank_citizen` (`citizenid`, `id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
     ]])
+end)
+
+
+AddEventHandler('onResourceStart', function(resourceName)
+    if resourceName ~= GetCurrentResourceName() then return end
+    SetTimeout(1800, function()
+        for _, playerId in ipairs(GetPlayers()) do
+            initializeObservedBalances(tonumber(playerId))
+        end
+    end)
 end)

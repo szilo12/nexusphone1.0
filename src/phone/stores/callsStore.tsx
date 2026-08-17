@@ -40,8 +40,13 @@ const CallsContext = createContext<CallsContextType | null>(null);
 export function CallsProvider({ children }: { children: ReactNode }) {
   const [callHistory, setCallHistoryState] = useState<CallEntry[]>(SEED_CALLS);
   const [callState, setCallState] = useState<CallState | null>(null);
+  const callStateRef = useRef<CallState | null>(null);
   const { notify } = useNotificationsStore();
   const activeDeviceRef = useRef<{ deviceId: string; phoneId?: string } | null>(null);
+
+  useEffect(() => {
+    callStateRef.current = callState;
+  }, [callState]);
 
   const matchesActiveDevice = useCallback((payload?: CallEventPayload) => {
     if (!isFiveMEnv()) return true;
@@ -127,9 +132,18 @@ export function CallsProvider({ children }: { children: ReactNode }) {
     markCallAnswered(data);
   });
 
+  useNuiEvent<CallEventPayload>("callHistoryRecord", (data) => {
+    if (!data || !matchesActiveDevice(data)) return;
+    addHistoryRecord(data.record);
+  });
+
   useNuiEvent<CallEventPayload>("callStatus", (data) => {
     if (!data || !matchesActiveDevice(data)) return;
     addHistoryRecord(data.record);
+    if (data.status === "ended") {
+      setCallState(null);
+      return;
+    }
     setCallState((current) => {
       if (!current && !data.number) return current;
       const base: CallState = current ?? {
@@ -166,7 +180,13 @@ export function CallsProvider({ children }: { children: ReactNode }) {
   });
 
   useNuiEvent<CallEventPayload>("endCall", (data) => {
-    if (!matchesActiveDevice(data)) return;
+    const current = callStateRef.current;
+    const sameCall = Boolean(
+      current
+        && (!data?.callId || !current.callId || String(data.callId) === String(current.callId)),
+    );
+    if (!matchesActiveDevice(data) && !sameCall) return;
+    if (current?.callId && data?.callId && String(current.callId) !== String(data.callId)) return;
     addHistoryRecord(data?.record);
     setCallState(null);
   });
@@ -224,9 +244,12 @@ export function CallsProvider({ children }: { children: ReactNode }) {
 
   const endCall = useCallback(() => {
     if (isFiveMEnv()) {
-      setCallState((current) => (current ? { ...current, status: "ending" } : current));
+      const endingCall = callStateRef.current;
+      // A bontas gomb azonnal zarja be a hivas UI-t. A szerver ettol fuggetlenul
+      // megkapja a pontos call/device azonositot es mindket fel hangjat leallitja.
+      setCallState(null);
       void fetchNui("endCall", {
-        callId: callState?.callId,
+        callId: endingCall?.callId,
         deviceId: activeDeviceRef.current?.deviceId,
         phoneId: activeDeviceRef.current?.phoneId,
       });
@@ -246,7 +269,7 @@ export function CallsProvider({ children }: { children: ReactNode }) {
       });
       return null;
     });
-  }, [addHistoryRecord, callState?.callId]);
+  }, [addHistoryRecord]);
 
   return (
     <CallsContext.Provider

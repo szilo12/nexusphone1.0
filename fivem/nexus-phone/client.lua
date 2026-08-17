@@ -345,6 +345,24 @@ RegisterNUICallback('openFromPeek', function(data, cb)
     cb({ ok = true, pending = activeProfile == nil })
 end)
 
+RegisterNUICallback('openSecondaryPhone', function(data, cb)
+    data = type(data) == 'table' and data or {}
+    if not data.deviceId or not data.phoneId then
+        cb({ ok = false, error = 'invalid_phone' })
+        return
+    end
+
+    pendingPeekOpen = {
+        appId = type(data.appId) == 'string' and data.appId or nil,
+        payload = data.payload,
+    }
+    TriggerServerEvent('nexus-phone:openSecondaryDevice', {
+        deviceId = data.deviceId,
+        phoneId = data.phoneId,
+    })
+    cb({ ok = true, pending = true })
+end)
+
 RegisterNetEvent('nexus-phone:noPhoneItem', function()
     TriggerEvent('chat:addMessage', { args = { '^1NexusPhone', 'Nincs hasznĂˇlhatĂł telefon item nĂˇlad.' } })
 end)
@@ -363,6 +381,29 @@ end)
 
 RegisterNetEvent('nexus-phone:notification', function(payload)
     SendNUIMessage({ action = 'notification', payload = payload })
+end)
+
+RegisterNetEvent('nexus-phone:secondaryNotification', function(payload)
+    payload = type(payload) == 'table' and payload or {}
+    if NexusPhoneMatchesActiveDevice(payload.deviceId, payload.phoneId) then
+        SendNUIMessage({ action = 'notification', payload = payload })
+        return
+    end
+    -- With the phone closed there is no active device context. Route the
+    -- preferred inventory phone's alert to HiddenPhonePeek.
+    if not NexusPhoneGetActiveDeviceContext() then
+        SendNUIMessage({ action = 'notification', payload = payload })
+        return
+    end
+    SendNUIMessage({ action = 'phone:secondaryNotification', payload = payload })
+end)
+
+RegisterNetEvent('nexus-phone:contactsUpdated', function(payload)
+    payload = type(payload) == 'table' and payload or {}
+    if not NexusPhoneMatchesActiveDevice(payload.deviceId, payload.phoneId) then return end
+    local contacts = type(payload.contacts) == 'table' and payload.contacts or {}
+    if activeProfile then activeProfile.contacts = contacts end
+    SendNUIMessage({ action = 'setContacts', payload = contacts })
 end)
 
 CreateThread(function()
@@ -530,12 +571,29 @@ RegisterNUICallback('auth_removeAccount', function(data, cb)
 end)
 
 local forwardedCallbacks = {
-    'addContact', 'editContact', 'removeContact', 'toggleFavoriteContact',
-    'blockNumber', 'unblockNumber', 'sendMessage', 'addReaction',
+    'sendMessage', 'addReaction',
     'takePhoto', 'addPhoto', 'deletePhoto',
     'sendServiceCall', 'showWalletCard', 'garageAction', 'bankTransfer', 'transferMoney',
     'phone:getPlayerData', 'phone:sendSMS', 'phone:transferBank'
 }
+
+local contactCallbacks = {
+    'addContact', 'editContact', 'removeContact', 'toggleFavoriteContact',
+    'blockNumber', 'unblockNumber'
+}
+
+for _, callbackName in ipairs(contactCallbacks) do
+    local actionName = callbackName
+    RegisterNUICallback(actionName, function(data, cb)
+        local payload = activeDeviceRequest(data)
+        if not payload then
+            cb({ ok = false, error = 'stale_phone_session' })
+            return
+        end
+        TriggerServerEvent('nexus-phone:nuiAction', actionName, payload)
+        cb({ ok = true, pending = true })
+    end)
+end
 
 for _, callbackName in ipairs(forwardedCallbacks) do
     local actionName = callbackName

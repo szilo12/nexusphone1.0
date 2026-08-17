@@ -73,7 +73,7 @@ export type CallState = {
   incoming: boolean;
   answered: boolean;
   seconds: number;
-  status?: "dialing" | "ringing" | "incoming" | "connecting" | "active" | "ending" | "failed";
+  status?: "dialing" | "ringing" | "incoming" | "connecting" | "active" | "ending" | "ended" | "failed";
   reason?: string;
   voiceProvider?: string;
 };

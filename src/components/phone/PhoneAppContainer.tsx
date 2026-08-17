@@ -3,6 +3,10 @@ import { motion, AnimatePresence } from "motion/react";
 import { PhoneDevice } from "./PhoneDevice";
 import { HiddenPhonePeek } from "./HiddenPhonePeek";
 import {
+  SecondaryPhonePeek,
+  type SecondaryPhonePeekPayload,
+} from "./SecondaryPhonePeek";
+import {
   PhoneProvider,
   useContactsStore,
   useMessagesStore,
@@ -37,6 +41,7 @@ function PhoneAppContent() {
   const [isCaptureHidden, setIsCaptureHidden] = useState(false);
   const [cameraOrientation, setCameraOrientation] = useState<"portrait" | "landscape">("portrait");
   const [peekConfig, setPeekConfig] = useState<HiddenPhonePeekConfig>(DEFAULT_HIDDEN_PEEK_CONFIG);
+  const [secondaryPeek, setSecondaryPeek] = useState<SecondaryPhonePeekPayload | null>(null);
   const isFiveM = isFiveMEnv();
   const isFiveMBuild = isFiveMBuildMode();
   const activeFrame = getFrame(frameId);
@@ -97,6 +102,26 @@ function PhoneAppContent() {
   useNuiEvent<Partial<HiddenPhonePeekConfig>>("phone:peekConfig", (data) => {
     if (!data || typeof data !== "object") return;
     setPeekConfig((current) => ({ ...current, ...data }));
+  });
+  useNuiEvent<SecondaryPhonePeekPayload>("phone:secondaryNotification", (data) => {
+    if (!data?.deviceId || !data?.phoneId) return;
+    setSecondaryPeek((current) => current?.kind === "call" ? current : { ...data, kind: "notification" });
+  });
+  useNuiEvent<SecondaryPhonePeekPayload>("phone:secondaryCall", (data) => {
+    if (!data?.deviceId || !data?.phoneId || !data?.callId) return;
+    setSecondaryPeek({ ...data, kind: "call" });
+  });
+  useNuiEvent<{ callId?: string; deviceId?: string }>("phone:secondaryCallEnded", (data) => {
+    setSecondaryPeek((current) => {
+      if (!current || current.kind !== "call") return current;
+      if (data?.callId && current.callId !== data.callId) return current;
+      if (data?.deviceId && current.deviceId !== data.deviceId) return current;
+      return null;
+    });
+  });
+  useNuiEvent<{ deviceId?: string }>("phone:deviceReady", (data) => {
+    if (!data?.deviceId) return;
+    setSecondaryPeek((current) => current?.deviceId === data.deviceId ? null : current);
   });
 
   // On mount in FiveM, request configuration and initial data from Lua client
@@ -171,6 +196,43 @@ function PhoneAppContent() {
     answerCall();
   };
 
+  const dismissSecondaryPeek = (data: SecondaryPhonePeekPayload) => {
+    setSecondaryPeek((current) => current === data ? null : current);
+  };
+
+  const openSecondaryNotification = async (data: SecondaryPhonePeekPayload) => {
+    setSecondaryPeek(null);
+    if (isFiveM) {
+      await fetchNui("openSecondaryPhone", {
+        deviceId: data.deviceId,
+        phoneId: data.phoneId,
+        appId: data.appId,
+        payload: data.payload,
+      });
+      return;
+    }
+    if (data.appId) openApp(data.appId === "calls" ? "phone" : data.appId, data.payload);
+  };
+
+  const acceptSecondaryCall = async (data: SecondaryPhonePeekPayload) => {
+    if (!isFiveM) return;
+    await fetchNui("answerSecondaryCall", {
+      callId: data.callId,
+      deviceId: data.deviceId,
+      phoneId: data.phoneId,
+    });
+  };
+
+  const declineSecondaryCall = async (data: SecondaryPhonePeekPayload) => {
+    setSecondaryPeek(null);
+    if (!isFiveM) return;
+    await fetchNui("endSecondaryCall", {
+      callId: data.callId,
+      deviceId: data.deviceId,
+      phoneId: data.phoneId,
+    });
+  };
+
   const testHiddenNotification = () => {
     if (callState) endCall();
     setVisible(false);
@@ -208,11 +270,10 @@ function PhoneAppContent() {
               <div
                 style={{
                   opacity: isCaptureHidden ? 0 : 1,
-                  zoom: phoneScale / 100,
                   transform: cameraOrientation === "landscape"
-                    ? `translate(${-landscapeOffset}px, ${landscapeOffset}px) rotate(90deg)`
-                    : undefined,
-                  transformOrigin: cameraOrientation === "landscape" ? "center" : undefined,
+                    ? `translate(${-landscapeOffset}px, ${landscapeOffset}px) rotate(90deg) scale(${phoneScale / 100})`
+                    : `scale(${phoneScale / 100})`,
+                  transformOrigin: cameraOrientation === "landscape" ? "center" : "bottom right",
                   marginRight: 0,
                   marginBottom: 0,
                   transition: cameraOrientation === "landscape"
@@ -225,6 +286,18 @@ function PhoneAppContent() {
             </motion.div>
           )}
         </AnimatePresence>
+        {visible && (
+          <SecondaryPhonePeek
+            config={peekConfig}
+            data={secondaryPeek}
+            phoneScale={phoneScale}
+            rightOffset={frameOuterWidth * (phoneScale / 100) + 14}
+            onDismiss={dismissSecondaryPeek}
+            onOpenNotification={openSecondaryNotification}
+            onAcceptCall={acceptSecondaryCall}
+            onDeclineCall={declineSecondaryCall}
+          />
+        )}
         {!visible && (
           <HiddenPhonePeek
             config={peekConfig}
@@ -300,9 +373,10 @@ function PhoneAppContent() {
           >
             <div
               style={{
-                zoom: phoneScale / 100,
-                transform: cameraOrientation === "landscape" ? "rotate(90deg)" : undefined,
-                transformOrigin: cameraOrientation === "landscape" ? "center" : undefined,
+                transform: cameraOrientation === "landscape"
+                  ? `rotate(90deg) scale(${phoneScale / 100})`
+                  : `scale(${phoneScale / 100})`,
+                transformOrigin: cameraOrientation === "landscape" ? "center" : "bottom right",
                 marginRight: cameraOrientation === "landscape" ? landscapeOffset : 0,
                 marginBottom: cameraOrientation === "landscape" ? landscapeOffset : 0,
                 transition: cameraOrientation === "landscape"
@@ -315,6 +389,18 @@ function PhoneAppContent() {
           </motion.div>
         ) : null}
       </AnimatePresence>
+      {visible && (
+        <SecondaryPhonePeek
+          config={peekConfig}
+          data={secondaryPeek}
+          phoneScale={phoneScale}
+          rightOffset={frameOuterWidth * (phoneScale / 100) + 14}
+          onDismiss={dismissSecondaryPeek}
+          onOpenNotification={openSecondaryNotification}
+          onAcceptCall={acceptSecondaryCall}
+          onDeclineCall={declineSecondaryCall}
+        />
+      )}
       {!visible && (
         <HiddenPhonePeek
           config={peekConfig}

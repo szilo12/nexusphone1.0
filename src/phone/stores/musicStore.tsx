@@ -764,7 +764,9 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
       <audio ref={audioRef} preload="auto" className="hidden" />
 
       {/* Global Background YouTube IFrame for seamless playing across apps */}
-      {currentTrack?.videoId && (
+      {/* A YouTube iframe csak felhasznaloi Play/Resume utan johet letre.
+          A default track onmagaban soha nem indithat el zenet. */}
+      {isMediaActive && currentTrack?.videoId && (
         <div className="pointer-events-none fixed -bottom-96 -right-96 h-1 w-1 opacity-0 overflow-hidden">
           <iframe
             ref={ytIframeRef}

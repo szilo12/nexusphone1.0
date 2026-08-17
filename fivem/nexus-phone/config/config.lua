@@ -40,6 +40,56 @@ Config.Banking = {
         GetBalance = 'GetBalance',
         RemoveMoney = 'RemoveMoney',
         AddMoney = 'AddMoney',
+    },
+
+    -- Automatikus telefonos banki értesítések. Qbox/QBCore alatt a core hivatalos
+    -- OnMoneyChange eseményét használja; külső bankokhoz opcionális balance-poll fallback van.
+    Notifications = {
+        Enabled = true,
+        Bank = true,
+        Cash = false,
+        Crypto = false,
+        MinimumAmount = 1,
+        DedupeMs = 900,
+        Persist = true,
+        HistoryLimit = 50,
+        RefreshBankApp = true,
+        ShowBalance = true,
+        -- FONTOS: az ismeretlen okú banki jóváírást NE tekintsük automatikusan fizetésnek.
+        -- A Qbox /givemoney parancsa jelenleg ok (reason) nélkül hívja az AddMoney-t,
+        -- ezért annak eseménye is "unknown" lehet. Ha ezt true-ra állítod, az admin
+        -- jóváírásokat is tévesen munkabérnek jelölheti.
+        TreatUnknownBankIncomeAsSalary = false,
+
+        -- Ha egy "unknown" banki jóváírás összege PONTOSAN megegyezik a karakter
+        -- aktuális job payment értékével, a Nexus ezt opcionálisan munkabérnek veheti.
+        -- Így a reason nélküli paycheck még felismerhető, de egy tetszőleges /givemoney
+        -- összeg nem lesz automatikusan "Mentőszolgálat fizetés".
+        DetectUnknownSalaryByJobPayment = true,
+
+        -- Bővíthető ok-listák. A saját scriptjeid AddMoney/RemoveMoney hívásainál
+        -- érdemes mindig beszédes reason-t átadni (pl. "paycheck", "vehicle-purchase").
+        SalaryReasons = {
+            'paycheck', 'salary', 'payroll', 'wage',
+            'job-paycheck', 'job_paycheck', 'job salary',
+            'munkabér', 'munkaber'
+        },
+        AdminReasons = {
+            'admin', 'admin-givemoney', 'admin_givemoney',
+            'givemoney', 'give money', 'addmoney', 'setmoney'
+        },
+        -- 'set' műveletnél csak akkor jelez, ha már ismert volt az előző egyenleg,
+        -- így login/resource start közben nem kap a játékos hamis banki értesítést.
+        NotifySetOperations = true,
+        FallbackPoll = {
+            Enabled = true,
+            Interval = 2500, -- ms; főleg PEFCL/custom/külső bankokhoz
+        },
+        IgnoreReasons = {
+            'nexus-phone-balance-sync',
+            'player-loaded',
+            'character-loaded',
+        },
     }
 }
 
@@ -112,6 +162,10 @@ Config.Music = {
 --- 'tokovoip_script', 'native' vagy 'custom'. Auto modban az elso futot valasztja.
 Config.Calls = {
     Enabled = true,
+    -- true: SeparatePhones modban a jatekos a nala levo masik fizikai telefon
+    -- szamat is hivhatja. Az aktualisan hasznalt keszulek sajat szama mindig tiltott.
+    -- false: a jatekos inventoryjaban levo osszes sajat telefonszam tiltott.
+    AllowCallingOwnOtherPhones = true,
     VoiceProvider = 'auto',
     RingTimeout = 30000,
     HistoryLimit = 100,

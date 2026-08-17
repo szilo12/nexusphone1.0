@@ -3,6 +3,7 @@ import { SEED_CONTACTS } from "../data";
 import type { Contact } from "../types";
 import { fetchNui, isFiveMEnv } from "@/lib/nui";
 import { useNuiEvent } from "@/hooks/useNuiEvent";
+import { usePhoneCoreStore } from "./phoneCoreStore";
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -19,14 +20,38 @@ type ContactsContextType = {
 
 const ContactsContext = createContext<ContactsContextType | null>(null);
 
+type ContactMutationResponse = {
+  ok?: boolean;
+  contacts?: Contact[];
+};
+
 export function ContactsProvider({ children }: { children: ReactNode }) {
-  const [contacts, setContactsState] = useState<Contact[]>(SEED_CONTACTS);
+  const { activeDeviceId, activePhoneId } = usePhoneCoreStore();
+  const [contacts, setContactsState] = useState<Contact[]>(() => isFiveMEnv() ? [] : SEED_CONTACTS);
+
+  const withDeviceContext = useCallback(<T extends Record<string, unknown>>(data: T) => ({
+    ...data,
+    deviceId: activeDeviceId,
+    phoneId: activePhoneId,
+  }), [activeDeviceId, activePhoneId]);
+
+  const applyServerContacts = useCallback((response: ContactMutationResponse | null) => {
+    if (Array.isArray(response?.contacts)) setContactsState(response.contacts);
+  }, []);
 
   // NUI Event Listeners
   useNuiEvent<Contact[]>("setContacts", (data) => {
     if (Array.isArray(data)) {
       setContactsState(data);
     }
+  });
+
+  useNuiEvent("phone:deviceReady", () => {
+    if (isFiveMEnv()) setContactsState([]);
+  });
+
+  useNuiEvent("phone:deviceClosed", () => {
+    if (isFiveMEnv()) setContactsState([]);
   });
 
   useNuiEvent<Contact>("contacts:addContact", (contact) => {
@@ -46,9 +71,16 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
     setContactsState((prev) => [...prev, newContact]);
 
     if (isFiveMEnv()) {
-      fetchNui("addContact", newContact);
+      void fetchNui<ContactMutationResponse>("addContact", withDeviceContext(newContact))
+        .then((response) => {
+          if (response?.ok === false) {
+            setContactsState((prev) => prev.filter((contact) => contact.id !== newContact.id));
+            return;
+          }
+          applyServerContacts(response);
+        });
     }
-  }, []);
+  }, [applyServerContacts, withDeviceContext]);
 
   const editContact = useCallback((contact: Contact) => {
     setContactsState((prev) =>
@@ -56,17 +88,19 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
     );
 
     if (isFiveMEnv()) {
-      fetchNui("editContact", contact);
+      void fetchNui<ContactMutationResponse>("editContact", withDeviceContext(contact))
+        .then(applyServerContacts);
     }
-  }, []);
+  }, [applyServerContacts, withDeviceContext]);
 
   const removeContact = useCallback((id: string) => {
     setContactsState((prev) => prev.filter((c) => c.id !== id));
 
     if (isFiveMEnv()) {
-      fetchNui("removeContact", { id });
+      void fetchNui<ContactMutationResponse>("removeContact", withDeviceContext({ id }))
+        .then(applyServerContacts);
     }
-  }, []);
+  }, [applyServerContacts, withDeviceContext]);
 
   const toggleFavorite = useCallback((id: string) => {
     setContactsState((prev) =>
@@ -74,9 +108,10 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
     );
 
     if (isFiveMEnv()) {
-      fetchNui("toggleFavoriteContact", { id });
+      void fetchNui<ContactMutationResponse>("toggleFavoriteContact", withDeviceContext({ id }))
+        .then(applyServerContacts);
     }
-  }, []);
+  }, [applyServerContacts, withDeviceContext]);
 
   const blockContact = useCallback((number: string) => {
     setContactsState((prev) =>
@@ -84,9 +119,10 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
     );
 
     if (isFiveMEnv()) {
-      fetchNui("blockNumber", { number });
+      void fetchNui<ContactMutationResponse>("blockNumber", withDeviceContext({ number }))
+        .then(applyServerContacts);
     }
-  }, []);
+  }, [applyServerContacts, withDeviceContext]);
 
   const unblockContact = useCallback((number: string) => {
     setContactsState((prev) =>
@@ -94,9 +130,10 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
     );
 
     if (isFiveMEnv()) {
-      fetchNui("unblockNumber", { number });
+      void fetchNui<ContactMutationResponse>("unblockNumber", withDeviceContext({ number }))
+        .then(applyServerContacts);
     }
-  }, []);
+  }, [applyServerContacts, withDeviceContext]);
 
   return (
     <ContactsContext.Provider

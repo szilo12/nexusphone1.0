@@ -139,3 +139,17 @@ RegisterNUICallback('deletePhoto', function(data, cb)
     end
     cb({ ok = true })
 end)
+
+
+-- 3. Értesítések perzisztens kezelése
+RegisterNUICallback('notifications:dismiss', function(data, cb)
+    if data and data.id then
+        TriggerServerEvent('nexus-phone:notifications:dismiss', data.id)
+    end
+    cb({ ok = true })
+end)
+
+RegisterNUICallback('notifications:clear', function(_, cb)
+    TriggerServerEvent('nexus-phone:notifications:clear')
+    cb({ ok = true })
+end)

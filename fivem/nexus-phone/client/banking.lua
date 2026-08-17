@@ -29,3 +29,14 @@ end)
 RegisterNetEvent('szd_banking:client:addTransaction', function(transaction)
     SendNUIMessage({ action = 'bankTransaction', payload = transaction })
 end)
+
+
+RegisterNetEvent('nexus-phone:bank:moneyChanged', function(payload)
+    SendNUIMessage({ action = 'bank:moneyChanged', payload = payload or {} })
+    SendNUIMessage({ action = 'bank:externalUpdate', payload = true })
+end)
+
+RegisterNetEvent('nexus-phone:bank:dataUpdated', function(payload)
+    if type(payload) ~= 'table' then return end
+    SendNUIMessage({ action = 'setBankData', payload = payload })
+end)

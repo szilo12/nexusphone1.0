@@ -2,7 +2,8 @@ import { createContext, useCallback, useContext, useState, type ReactNode } from
 import { SEED_NOTIFICATIONS } from "../data";
 import type { PhoneNotification } from "../types";
 import { useNuiEvent } from "@/hooks/useNuiEvent";
-import { isFiveMEnv } from "@/lib/nui";
+import { fetchNui, isFiveMEnv } from "@/lib/nui";
+import { useSettingsStore } from "./settingsStore";
 
 const now = () =>
   new Date().toLocaleTimeString("hu-HU", { hour: "2-digit", minute: "2-digit" });
@@ -25,25 +26,30 @@ const NotificationsContext = createContext<NotificationsContextType | null>(null
 export function NotificationsProvider({ children }: { children: ReactNode }) {
   const [notifications, setNotificationsState] = useState<PhoneNotification[]>(SEED_NOTIFICATIONS);
   const [latestHeadsUp, setLatestHeadsUp] = useState<PhoneNotification | null>(null);
+  const { appNotifications } = useSettingsStore();
 
   const notify = useCallback((n: Omit<PhoneNotification, "id" | "time"> & { time?: string }) => {
+    if (appNotifications[n.appId] === false) return;
     const newNotif: PhoneNotification = { id: uid(), time: n.time ?? now(), ...n };
-    setNotificationsState((prev) => [newNotif, ...prev].slice(0, 30));
+    setNotificationsState((prev) => [newNotif, ...prev].slice(0, 50));
     setLatestHeadsUp(newNotif);
-  }, []);
+  }, [appNotifications]);
 
   const addNotification = useCallback((n: Omit<PhoneNotification, "id" | "time"> & { id?: string; time?: string }) => {
+    if (appNotifications[n.appId] === false) return;
     const newNotif: PhoneNotification = { id: n.id || uid(), time: n.time ?? now(), ...n };
-    setNotificationsState((prev) => [newNotif, ...prev].slice(0, 30));
+    setNotificationsState((prev) => [newNotif, ...prev].slice(0, 50));
     setLatestHeadsUp(newNotif);
-  }, []);
+  }, [appNotifications]);
 
   const dismissNotification = useCallback((id: string) => {
     setNotificationsState((prev) => prev.filter((n) => n.id !== id));
+    if (isFiveMEnv()) void fetchNui("notifications:dismiss", { id });
   }, []);
 
   const clearNotifications = useCallback(() => {
     setNotificationsState([]);
+    if (isFiveMEnv()) void fetchNui("notifications:clear");
   }, []);
 
   const clearHeadsUp = useCallback(() => {

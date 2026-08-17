@@ -3,6 +3,7 @@ Bridge.FrameworkName = 'standalone'
 
 local QBCore = nil
 local ESX = nil
+local bankTransactionDedup = {}
 
 local function resourceStarted(resourceName)
     return type(resourceName) == 'string' and resourceName ~= '' and GetResourceState(resourceName) == 'started'
@@ -184,6 +185,9 @@ function Bridge.GetPlayerBankProfile(src)
         jobName = job.name or 'unemployed',
         jobLabel = job.label or job.name or 'Munkanélküli',
         jobGrade = tonumber(grade) or 0,
+        -- Qbox/QBCore PlayerJob tartalmazhat payment mezőt. Ezt csak az
+        -- "unknown" reason-nel érkező munkabér óvatos felismerésére használjuk.
+        jobPayment = tonumber(job.payment) or 0,
         isBoss = job.isboss == true or job.isBoss == true,
     }
 end
@@ -323,6 +327,15 @@ function Bridge.RecordBankTransaction(src, amount, direction, reason)
     reason = tostring(reason or 'Nexus Phone')
     local isOutgoing = direction == 'out'
 
+    -- A Nexus saját bankművelete és a Qbox/QBCore OnMoneyChange eseménye ugyanazt
+    -- a tranzakciót egymás után is láthatja. Rövid runtime dedupe megakadályozza,
+    -- hogy ugyanaz a bizonylat kétszer kerüljön a telefon ledgerébe.
+    local dedupeKey = table.concat({ tostring(citizenId), isOutgoing and 'out' or 'in', tostring(amount), reason }, '|')
+    local now = GetGameTimer()
+    local previous = bankTransactionDedup[dedupeKey]
+    if previous and now - previous < 750 then return end
+    bankTransactionDedup[dedupeKey] = now
+
     -- A telefon sajat, provider-fuggetlen bizonylata. Ez akkor is ad tortenetet,
     -- ha a kulso bank resource nem publikal lekerdezheto tranzakcio exportot.
     if MySQL and MySQL.insert then
@@ -379,6 +392,12 @@ function Bridge.RecordBankTransaction(src, amount, direction, reason)
     end
 end
 
+local function reportObservedMoneyChange(src, moneyType, amount, operation, reason)
+    if IsDuplicityVersion() then
+        TriggerEvent('nexus-phone:bank:observedMoneyChange', src, moneyType, amount, operation, reason, 'bridge')
+    end
+end
+
 local function bankMutation(src, amount, reason, operation)
     amount = math.floor(tonumber(amount) or 0)
     if amount <= 0 then return false end
@@ -389,7 +408,10 @@ local function bankMutation(src, amount, reason, operation)
     local customHandled, customResult = callCustomBank(operation == 'remove' and 'RemoveMoney' or 'AddMoney', src, amount, reason)
     if provider == 'custom' or (provider == 'auto' and customHandled and customResult ~= nil) then
         local success = customResult == true or type(customResult) == 'number' and customResult > 0
-        if success then Bridge.RecordBankTransaction(src, amount, operation == 'remove' and 'out' or 'in', reason) end
+        if success then
+            Bridge.RecordBankTransaction(src, amount, operation == 'remove' and 'out' or 'in', reason)
+            reportObservedMoneyChange(src, 'bank', amount, operation, reason)
+        end
         return success
     end
 
@@ -401,6 +423,7 @@ local function bankMutation(src, amount, reason, operation)
         end)
         if ok and response ~= false and response ~= nil then
             Bridge.RecordBankTransaction(src, amount, operation == 'remove' and 'out' or 'in', reason)
+            reportObservedMoneyChange(src, 'bank', amount, operation, reason)
             return true
         end
     end
@@ -412,6 +435,7 @@ local function bankMutation(src, amount, reason, operation)
         end)
         if ok and success == true then
             Bridge.RecordBankTransaction(src, amount, operation == 'remove' and 'out' or 'in', reason)
+            reportObservedMoneyChange(src, 'bank', amount, operation, reason)
             return true
         end
     end
@@ -423,6 +447,7 @@ local function bankMutation(src, amount, reason, operation)
             local ok, success = pcall(function() return fn('bank', amount, reason) end)
             if ok and success == true then
                 Bridge.RecordBankTransaction(src, amount, operation == 'remove' and 'out' or 'in', reason)
+                reportObservedMoneyChange(src, 'bank', amount, operation, reason)
                 return true
             end
         end
@@ -439,6 +464,7 @@ local function bankMutation(src, amount, reason, operation)
                 xPlayer.addAccountMoney('bank', amount, reason)
             end
             Bridge.RecordBankTransaction(src, amount, operation == 'remove' and 'out' or 'in', reason)
+            reportObservedMoneyChange(src, 'bank', amount, operation, reason)
             return true
         end
     end
@@ -485,14 +511,18 @@ local function cashMutation(src, amount, reason, operation)
             if operation == 'remove' then return exports.qbx_core:RemoveMoney(src, 'cash', amount, reason) end
             return exports.qbx_core:AddMoney(src, 'cash', amount, reason)
         end)
-        return ok and success == true
+        local changed = ok and success == true
+        if changed then reportObservedMoneyChange(src, 'cash', amount, operation, reason) end
+        return changed
     end
 
     local player = getQBCorePlayer(src)
     local fn = player and player.Functions and player.Functions[operation == 'remove' and 'RemoveMoney' or 'AddMoney']
     if fn then
         local ok, success = pcall(function() return fn('cash', amount, reason) end)
-        return ok and success == true
+        local changed = ok and success == true
+        if changed then reportObservedMoneyChange(src, 'cash', amount, operation, reason) end
+        return changed
     end
 
     local xPlayer = getESXPlayer(src)
@@ -503,6 +533,7 @@ local function cashMutation(src, amount, reason, operation)
         else
             if xPlayer.addMoney then xPlayer.addMoney(amount, reason) else xPlayer.addAccountMoney('money', amount, reason) end
         end
+        reportObservedMoneyChange(src, 'cash', amount, operation, reason)
         return true
     end
     return false

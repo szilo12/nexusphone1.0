@@ -7,6 +7,7 @@ local muted = false
 local speaker = false
 local activeDeviceId = nil
 local activePhoneId = nil
+local secondaryCalls = {}
 
 local function callsConfig()
     return Config.Calls or {}
@@ -71,6 +72,18 @@ AddEventHandler('nexus-phone:client:deviceContextChanged', function(context)
     context = type(context) == 'table' and context or nil
     activeDeviceId = context and context.deviceId or nil
     activePhoneId = context and (context.phoneId or context.deviceId) or nil
+    if context then
+        for secondaryCallId, payload in pairs(secondaryCalls) do
+            if tostring(payload.deviceId) == tostring(activeDeviceId)
+                and tostring(payload.phoneId) == tostring(activePhoneId) then
+                secondaryCalls[secondaryCallId] = nil
+                SendNUIMessage({
+                    action = 'phone:secondaryCallEnded',
+                    payload = { callId = secondaryCallId, deviceId = payload.deviceId },
+                })
+            end
+        end
+    end
     callActive = false
     callAnswered = false
     callId = nil
@@ -120,8 +133,22 @@ RegisterNetEvent('nexus-phone:callStatus', function(payload)
     SendNUIMessage({ action = 'callStatus', payload = payload })
 end)
 
+RegisterNetEvent('nexus-phone:callHistoryRecord', function(payload)
+    payload = type(payload) == 'table' and payload or {}
+    if not matchesActiveDevice(payload) then return end
+    if type(payload.record) ~= 'table' then return end
+    SendNUIMessage({ action = 'callHistoryRecord', payload = payload })
+end)
+
 RegisterNetEvent('nexus-phone:receiveCall', function(payload)
     payload = type(payload) == 'table' and payload or {}
+    if payload.secondary == true then
+        if not payload.callId or not payload.deviceId or not payload.phoneId then return end
+        secondaryCalls[tostring(payload.callId)] = payload
+        if payload.silent ~= true then startRingtone(true) else stopRingtone() end
+        SendNUIMessage({ action = 'phone:secondaryCall', payload = payload })
+        return
+    end
     if not matchesActiveDevice(payload) then return end
     callActive = true
     callAnswered = false
@@ -144,8 +171,19 @@ end)
 
 RegisterNetEvent('nexus-phone:endCall', function(payload)
     payload = type(payload) == 'table' and payload or {}
+    local secondaryCallId = payload.callId and tostring(payload.callId) or nil
+    local secondaryPayload = secondaryCallId and secondaryCalls[secondaryCallId] or nil
+    if secondaryPayload then
+        secondaryCalls[secondaryCallId] = nil
+        resetCallAudio()
+        SendNUIMessage({ action = 'phone:secondaryCallEnded', payload = payload })
+        -- Saját másik telefon hívásakor ugyanaz a callId tartozik a kimenő fő
+        -- híváshoz és a másodlagos bejövő peekhez. Ha ez az aktív készülék
+        -- vég-eseménye, a fő hívás UI-ját is le kell zárni.
+        if not matchesActiveDevice(payload) then return end
+    end
     if payload.callId and callId and tostring(payload.callId) ~= tostring(callId) then return end
-    if not matchesActiveDevice(payload) and not (payload.callId and callId and tostring(payload.callId) == tostring(callId)) then return end
+    if not matchesActiveDevice(payload) then return end
     callActive = false
     callAnswered = false
     callId = nil
@@ -155,7 +193,27 @@ end)
 
 RegisterNetEvent('nexus-phone:missedCall', function(payload)
     payload = type(payload) == 'table' and payload or {}
-    if not matchesActiveDevice(payload) then return end
+    if not matchesActiveDevice(payload) then
+        if payload.deviceId and payload.phoneId then
+            SendNUIMessage({
+                action = 'phone:secondaryNotification',
+                payload = {
+                    kind = 'notification',
+                    id = 'missed-' .. tostring(payload.callId or GetGameTimer()),
+                    deviceId = payload.deviceId,
+                    phoneId = payload.phoneId,
+                    phoneNumber = payload.phoneNumber,
+                    frameId = payload.frameId,
+                    appId = 'phone',
+                    title = 'Nem fogadott hivas',
+                    body = payload.name or payload.number or 'Ismeretlen hivo',
+                    number = payload.number,
+                    payload = { number = payload.number },
+                },
+            })
+        end
+        return
+    end
     SendNUIMessage({ action = 'missedCall', payload = payload or {} })
 end)
 
@@ -199,14 +257,47 @@ RegisterNUICallback('answerCall', function(data, cb)
     cb({ ok = true, pending = true })
 end)
 
+RegisterNUICallback('answerSecondaryCall', function(data, cb)
+    data = type(data) == 'table' and data or {}
+    local requestedCallId = data.callId and tostring(data.callId) or nil
+    local secondary = requestedCallId and secondaryCalls[requestedCallId] or nil
+    if not secondary then
+        cb({ ok = false, error = 'no_secondary_call' })
+        return
+    end
+    TriggerServerEvent('nexus-phone:calls:answerSecondary', {
+        callId = requestedCallId,
+        deviceId = secondary.deviceId,
+        phoneId = secondary.phoneId,
+    })
+    cb({ ok = true, pending = true })
+end)
+
 RegisterNUICallback('endCall', function(data, cb)
     local context = currentDeviceContext()
-    if callActive then TriggerServerEvent('nexus-phone:calls:end', {
-        callId = (data and data.callId) or callId,
+    local requestedCallId = (data and data.callId) or callId
+    if context and (callActive or requestedCallId) then TriggerServerEvent('nexus-phone:calls:end', {
+        callId = requestedCallId,
         deviceId = context and context.deviceId or nil,
         phoneId = context and context.phoneId or nil,
     }) end
-    cb({ ok = true })
+    cb({ ok = context ~= nil, pending = context ~= nil })
+end)
+
+RegisterNUICallback('endSecondaryCall', function(data, cb)
+    data = type(data) == 'table' and data or {}
+    local requestedCallId = data.callId and tostring(data.callId) or nil
+    local secondary = requestedCallId and secondaryCalls[requestedCallId] or nil
+    if not secondary then
+        cb({ ok = false, error = 'no_secondary_call' })
+        return
+    end
+    TriggerServerEvent('nexus-phone:calls:end', {
+        callId = requestedCallId,
+        deviceId = secondary.deviceId,
+        phoneId = secondary.phoneId,
+    })
+    cb({ ok = true, pending = true })
 end)
 
 RegisterNUICallback('phone:callNumber', function(data, cb)

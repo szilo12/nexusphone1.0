@@ -466,7 +466,8 @@ local function openDevice(src, metadata, slot, itemName, options)
     -- A player has one NUI/voice endpoint, therefore changing the physical
     -- inventory phone must terminate a call that belongs to the old device.
     local previousDevice = activeDevices[src]
-    if previousDevice and previousDevice.deviceId ~= device.phoneDeviceId and activeCalls[src] and finishCall then
+    if previousDevice and previousDevice.deviceId ~= device.phoneDeviceId and activeCalls[src] and finishCall
+        and options.preserveCall ~= true then
         finishCall(src, 'device_switched')
     end
 
@@ -595,6 +596,17 @@ RegisterNetEvent('nexus-phone:requestOpen', function(slot, suppliedMetadata, sup
     end
     local identifier = GetPlayerIdentifierByType(src, 'license') or ('player-' .. src)
     openDevice(src, suppliedMetadata or { phoneDeviceId = identifier }, nil, Config.ItemName)
+end)
+
+RegisterNetEvent('nexus-phone:openSecondaryDevice', function(request)
+    local src = source
+    request = type(request) == 'table' and request or {}
+    if not arePhonesSeparate() or not request.deviceId then return end
+    if request.phoneId and tostring(request.phoneId) ~= tostring(request.deviceId) then return end
+
+    local item = findInventoryPhoneByDeviceId(src, request.deviceId)
+    if not item then return end
+    openDevice(src, item.metadata, item.slot, item.name)
 end)
 
 RegisterNetEvent('nexus-phone:promotePeekDevice', function(context)
@@ -835,10 +847,10 @@ end)
 
 local function onlineSourceForPhoneId(phoneId, autoOpen)
     for playerSrc, device in pairs(activeDevices) do
-        if device.phoneId == phoneId then return playerSrc end
+        if tostring(device.phoneId) == tostring(phoneId) then return playerSrc, false, nil end
     end
 
-    if not autoOpen or GetResourceState('ox_inventory') ~= 'started' then return nil end
+    if GetResourceState('ox_inventory') ~= 'started' then return nil, false, nil end
 
     local hiddenPeek = Config.HiddenPeek or {}
     local useIncomingPeek = hiddenPeek.Enabled ~= false and hiddenPeek.ShowIncomingCalls ~= false
@@ -851,23 +863,35 @@ local function onlineSourceForPhoneId(phoneId, autoOpen)
             if getPhoneProfileId(playerSrc, nil) == phoneId then
                 local preferred = getPreferredInventoryPhone(playerSrc)
                 if preferred then
-                    openDevice(playerSrc, preferred.metadata, preferred.slot, preferred.name, { peekOnly = useIncomingPeek })
-                    return playerSrc
+                    if autoOpen then
+                        openDevice(playerSrc, preferred.metadata, preferred.slot, preferred.name, { peekOnly = useIncomingPeek })
+                        return playerSrc, false, preferred
+                    end
+                    return playerSrc, activeDevices[playerSrc] ~= nil, preferred
                 end
             end
         else
             local item = findInventoryPhoneByDeviceId(playerSrc, phoneId)
             if item then
+                local current = activeDevices[playerSrc]
+                if current and tostring(current.phoneId) ~= tostring(phoneId) then
+                    -- A jatekos kezeben mar egy masik fizikai telefon van. Ezt nem
+                    -- csereljuk le: a kliens a masodik telefont kulon peek-kent mutatja.
+                    return playerSrc, true, item
+                end
                 -- Do not destroy an existing call by silently replacing the
                 -- participant's active physical phone. The caller will get busy.
-                if activeCalls[playerSrc] then return playerSrc end
-                openDevice(playerSrc, item.metadata, item.slot, item.name, { peekOnly = useIncomingPeek })
-                return playerSrc
+                if activeCalls[playerSrc] then return playerSrc, false, item end
+                if autoOpen then
+                    openDevice(playerSrc, item.metadata, item.slot, item.name, { peekOnly = useIncomingPeek })
+                    return playerSrc, false, item
+                end
+                return playerSrc, true, item
             end
         end
     end
 
-    return nil
+    return nil, false, nil
 end
 
 local function appendConversation(profile, conversationId, otherNumber, message, unread)
@@ -912,6 +936,9 @@ local function callIdentity(snapshot)
     return {
         phoneId = snapshot and snapshot.phoneId or nil,
         deviceId = snapshot and snapshot.deviceId or nil,
+        phoneNumber = snapshot and snapshot.phoneNumber or nil,
+        frameId = snapshot and snapshot.frameId or nil,
+        phoneLabel = snapshot and snapshot.phoneLabel or nil,
     }
 end
 
@@ -919,6 +946,9 @@ local function addCallIdentity(payload, snapshot)
     payload = payload or {}
     payload.phoneId = snapshot and snapshot.phoneId or nil
     payload.deviceId = snapshot and snapshot.deviceId or nil
+    payload.phoneNumber = snapshot and snapshot.phoneNumber or nil
+    payload.frameId = snapshot and snapshot.frameId or nil
+    payload.phoneLabel = snapshot and snapshot.phoneLabel or nil
     return payload
 end
 
@@ -1067,6 +1097,13 @@ local function saveCallRecord(snapshot, record, missedBadge)
     return tonumber(profile.badges and profile.badges.phone) or 0
 end
 
+local function pushCallHistoryRecord(playerSrc, snapshot, record)
+    if not playerSrc or not snapshot or not record or not GetPlayerName(playerSrc) then return end
+    TriggerClientEvent('nexus-phone:callHistoryRecord', playerSrc, addCallIdentity({
+        record = record,
+    }, snapshot))
+end
+
 local function sendCallFailure(src, callerPhone, callerName, targetNumber, reason, targetPhone, targetName)
     nextCallId = nextCallId + 1
     local failedCall = {
@@ -1079,6 +1116,7 @@ local function sendCallFailure(src, callerPhone, callerName, targetNumber, reaso
     }
     local callerRecord = makeCallRecord(failedCall, 'caller', reason, 0)
     saveCallRecord(callerPhone, callerRecord, false)
+    pushCallHistoryRecord(src, callerPhone, callerRecord)
 
     local calleeRecord = nil
     if targetPhone and (reason == 'unavailable' or reason == 'no_answer') then
@@ -1095,7 +1133,11 @@ local function sendCallFailure(src, callerPhone, callerName, targetNumber, reaso
     }, callerPhone))
     SetTimeout(1800, function()
         if GetPlayerName(src) then
-            TriggerClientEvent('nexus-phone:endCall', src, addCallIdentity({ reason = reason, record = callerRecord }, callerPhone))
+            TriggerClientEvent('nexus-phone:endCall', src, addCallIdentity({
+                callId = failedCall.id,
+                reason = reason,
+                record = callerRecord,
+            }, callerPhone))
         end
     end)
 end
@@ -1111,14 +1153,18 @@ finishCall = function(playerSrc, reason)
     activeCalls[call.caller] = nil
     activeCalls[call.callee] = nil
 
-    callVoiceLeave(call, call.caller, call.callee)
-    callVoiceLeave(call, call.callee, call.caller)
+    if call.caller ~= call.callee then
+        callVoiceLeave(call, call.caller, call.callee)
+        callVoiceLeave(call, call.callee, call.caller)
+    end
 
     local callerRecord = makeCallRecord(call, 'caller', reason or 'ended', duration)
     local calleeRecord = makeCallRecord(call, 'callee', reason or 'ended', duration)
     local calleeMissed = calleeRecord.missed == true
     saveCallRecord(call.callerPhone, callerRecord, false)
     local calleeBadgeCount = saveCallRecord(call.calleePhone, calleeRecord, calleeMissed)
+    pushCallHistoryRecord(call.caller, call.callerPhone, callerRecord)
+    pushCallHistoryRecord(call.callee, call.calleePhone, calleeRecord)
 
     if GetPlayerName(call.caller) then
         local callerEndPayload = addCallIdentity({
@@ -1232,9 +1278,12 @@ local function startPhoneCall(src, data)
         sendCallFailure(src, callerPhone, active.phoneNumber, targetNumber, 'self_call', nil, requestedName)
         return false
     end
-    -- Calling another physical phone from the same inventory must not switch
-    -- the caller's NUI over to that item and make it appear as a second copy.
-    if arePhonesSeparate() and findInventoryPhoneByDeviceId(src, targetPhoneId) then
+    -- A jelenlegi keszulek sajat szama fent mindig tiltott. A jatekosnal levo
+    -- masik fizikai telefon hivhatosaga kulon konfiguracio.
+    local targetIsOwnOtherPhone = arePhonesSeparate()
+        and tostring(targetPhoneId) ~= tostring(active.phoneId)
+        and findInventoryPhoneByDeviceId(src, targetPhoneId) ~= nil
+    if targetIsOwnOtherPhone and cfg.AllowCallingOwnOtherPhones ~= true then
         sendCallFailure(src, callerPhone, active.phoneNumber, targetNumber, 'self_call', nil, requestedName)
         return false
     end
@@ -1263,20 +1312,22 @@ local function startPhoneCall(src, data)
         return false
     end
 
-    local targetSrc = onlineSourceForPhoneId(targetPhoneId, cfg.AutoOpenIncoming ~= false)
-    local targetActive = targetSrc and activeDevices[targetSrc] or nil
+    local targetSrc, targetIsSecondary, targetItem = onlineSourceForPhoneId(targetPhoneId, cfg.AutoOpenIncoming ~= false)
+    local targetActive = targetSrc and not targetIsSecondary and activeDevices[targetSrc] or nil
+    local targetItemMetadata = targetItem and type(targetItem.metadata) == 'table' and targetItem.metadata or {}
     local targetPhone = targetActive and callDeviceSnapshot(targetActive) or {
         phoneId = targetPhoneId,
         deviceId = targetProfile.deviceId or targetPhoneId,
         phoneNumber = targetNumber,
-        frameId = targetProfile.defaultFrame or Config.DefaultFrame,
+        frameId = targetItemMetadata.phoneFrame or frameForItem(targetItem and targetItem.name) or targetProfile.defaultFrame or Config.DefaultFrame,
+        phoneLabel = targetItemMetadata.label,
     }
 
     if not targetSrc then
         sendCallFailure(src, callerPhone, active.phoneNumber, targetNumber, 'unavailable', targetPhone, targetName)
         return false
     end
-    if targetSrc == src then
+    if targetSrc == src and not targetIsOwnOtherPhone then
         sendCallFailure(src, callerPhone, active.phoneNumber, targetNumber, 'self_call', nil, targetName)
         return false
     end
@@ -1307,6 +1358,7 @@ local function startPhoneCall(src, data)
             or targetProfile.settings.soundMode == 'vibrate'
             or tonumber(targetProfile.settings.ringtoneVolume) == 0
         ),
+        calleeSecondary = targetIsSecondary == true,
     }
     activeCalls[src] = call
     activeCalls[targetSrc] = call
@@ -1325,6 +1377,7 @@ local function startPhoneCall(src, data)
         name = callerName,
         voiceProvider = provider,
         silent = call.silent,
+        secondary = call.calleeSecondary,
     }, call.calleePhone))
 
     local timeout = math.max(5000, tonumber(cfg.RingTimeout) or 30000)
@@ -1346,7 +1399,17 @@ local function unpackCallRequest(request)
     return request, nil, nil
 end
 
-local function participantPhoneFor(call, src)
+local function participantPhoneFor(call, src, requestedDeviceId, requestedPhoneId)
+    if call and call.caller == src and call.callee == src then
+        local calleeMatches = (not requestedDeviceId or tostring(requestedDeviceId) == tostring(call.calleePhone.deviceId))
+            and (not requestedPhoneId or tostring(requestedPhoneId) == tostring(call.calleePhone.phoneId))
+        if calleeMatches and (requestedDeviceId or requestedPhoneId) then return call.calleePhone end
+
+        local callerMatches = (not requestedDeviceId or tostring(requestedDeviceId) == tostring(call.callerPhone.deviceId))
+            and (not requestedPhoneId or tostring(requestedPhoneId) == tostring(call.callerPhone.phoneId))
+        if callerMatches then return call.callerPhone end
+        return nil
+    end
     if call and call.caller == src then return call.callerPhone end
     if call and call.callee == src then return call.calleePhone end
     return nil
@@ -1354,13 +1417,21 @@ end
 
 local function requestMatchesCallDevice(src, call, requestedDeviceId, requestedPhoneId)
     local active = activeDevices[src]
-    local participantPhone = participantPhoneFor(call, src)
-    if not active or not participantPhone then return false end
-    if tostring(active.deviceId) ~= tostring(participantPhone.deviceId) then return false end
-    if tostring(active.phoneId) ~= tostring(participantPhone.phoneId) then return false end
+    local participantPhone = participantPhoneFor(call, src, requestedDeviceId, requestedPhoneId)
+    if not participantPhone then return false end
     if requestedDeviceId and tostring(requestedDeviceId) ~= tostring(participantPhone.deviceId) then return false end
     if requestedPhoneId and tostring(requestedPhoneId) ~= tostring(participantPhone.phoneId) then return false end
-    return true
+
+    if active
+        and tostring(active.deviceId) == tostring(participantPhone.deviceId)
+        and tostring(active.phoneId) == tostring(participantPhone.phoneId) then
+        return true
+    end
+
+    -- A masodlagos telefon hivasat a hozza tartozo inventory itemrol is el lehet
+    -- utasitani/fogadni anelkul, hogy elobb felulirnank az aktiv telefon UI-jat.
+    return arePhonesSeparate()
+        and findInventoryPhoneByDeviceId(src, participantPhone.deviceId) ~= nil
 end
 
 local function answerPhoneCall(src, request)
@@ -1372,8 +1443,12 @@ local function answerPhoneCall(src, request)
 
     call.status = 'active'
     call.answeredAt = os.time()
-    callVoiceJoin(call, call.caller, call.callee)
-    callVoiceJoin(call, call.callee, call.caller)
+    -- Ket sajat fizikai telefon ugyanazon jatekos voice endpointja. A UI hivas
+    -- mukodik, de a jatekost nem kotjuk sajat magaval VOIP csatornaba.
+    if call.caller ~= call.callee then
+        callVoiceJoin(call, call.caller, call.callee)
+        callVoiceJoin(call, call.callee, call.caller)
+    end
 
     TriggerClientEvent('nexus-phone:callAnswered', call.caller, addCallIdentity({
         callId = call.id, status = 'active', voiceProvider = call.voiceProvider
@@ -1393,6 +1468,31 @@ RegisterNetEvent('nexus-phone:calls:answer', function(request)
     answerPhoneCall(source, request)
 end)
 
+RegisterNetEvent('nexus-phone:calls:answerSecondary', function(request)
+    local src = source
+    request = type(request) == 'table' and request or {}
+    local call = activeCalls[src]
+    if not call or call.callee ~= src or call.status ~= 'ringing' then return end
+    if request.callId and tostring(request.callId) ~= tostring(call.id) then return end
+    if not requestMatchesCallDevice(src, call, request.deviceId, request.phoneId) then return end
+
+    local item = findInventoryPhoneByDeviceId(src, call.calleePhone.deviceId)
+    if not item then return end
+
+    -- Elfogadaskor ez lesz az aktiv keszulek, de a mar csorgo hivast nem szakitjuk meg.
+    openDevice(src, item.metadata, item.slot, item.name, { preserveCall = true })
+    TriggerClientEvent('nexus-phone:receiveCall', src, addCallIdentity({
+        callId = call.id,
+        status = 'incoming',
+        number = call.callerPhone.phoneNumber,
+        name = call.callerName,
+        voiceProvider = call.voiceProvider,
+        silent = true,
+        secondary = false,
+    }, call.calleePhone))
+    answerPhoneCall(src, request)
+end)
+
 RegisterNetEvent('nexus-phone:calls:end', function(request)
     local src = source
     local call = activeCalls[src]
@@ -1400,7 +1500,10 @@ RegisterNetEvent('nexus-phone:calls:end', function(request)
     local requestedCallId, requestedDeviceId, requestedPhoneId = unpackCallRequest(request)
     if requestedCallId and tostring(requestedCallId) ~= tostring(call.id) then return end
     if not requestMatchesCallDevice(src, call, requestedDeviceId, requestedPhoneId) then return end
-    local reason = call.status == 'active' and 'ended' or (call.caller == src and 'cancelled' or 'declined')
+    local endingPhone = participantPhoneFor(call, src, requestedDeviceId, requestedPhoneId)
+    local endingAsCallee = call.callee == src and endingPhone == call.calleePhone
+        and (call.caller ~= src or call.callerPhone.deviceId ~= call.calleePhone.deviceId)
+    local reason = call.status == 'active' and 'ended' or (endingAsCallee and 'declined' or 'cancelled')
     finishCall(src, reason)
 end)
 
@@ -1425,23 +1528,88 @@ end)
 RegisterNetEvent('nexus-phone:nuiAction', function(action, data)
     local src, active = source, activeDevices[source]
     if not active or type(action) ~= 'string' or type(data) ~= 'table' then return end
+    if data.deviceId and tostring(data.deviceId) ~= tostring(active.deviceId) then return end
+    if data.phoneId and tostring(data.phoneId) ~= tostring(active.phoneId) then return end
     local profile = loadProfile(contextFromActive(active))
+
+    local function cleanContact(input, fallback)
+        input = type(input) == 'table' and input or {}
+        fallback = type(fallback) == 'table' and fallback or {}
+        local contact = {
+            id = tostring(input.id or fallback.id or ('contact-' .. os.time() .. '-' .. math.random(1000, 9999))),
+            name = tostring(input.name or fallback.name or ''):sub(1, 64),
+            number = tostring(input.number or fallback.number or ''):sub(1, 32),
+            favorite = input.favorite == true,
+            blocked = input.blocked == true,
+        }
+        if type(input.avatar) == 'string' and input.avatar ~= '' then
+            contact.avatar = input.avatar:sub(1, 1024)
+        elseif fallback.avatar then
+            contact.avatar = fallback.avatar
+        end
+        if type(input.note) == 'string' and input.note ~= '' then
+            contact.note = input.note:sub(1, 256)
+        elseif fallback.note then
+            contact.note = fallback.note
+        end
+        return contact
+    end
+
+    local function syncContacts()
+        saveProfile(active.phoneId, profile)
+        TriggerClientEvent('nexus-phone:contactsUpdated', src, {
+            deviceId = active.deviceId,
+            phoneId = active.phoneId,
+            contacts = profile.contacts or {},
+        })
+    end
 
     if action == 'addContact' then
         profile.contacts = profile.contacts or {}
-        data.id = data.id or ('contact-' .. os.time() .. '-' .. math.random(1000, 9999))
-        profile.contacts[#profile.contacts + 1] = data
-        saveProfile(active.phoneId, profile)
-    elseif action == 'editContact' then
-        for i, contact in ipairs(profile.contacts or {}) do
-            if contact.id == data.id then profile.contacts[i] = data break end
+        local nextContact = cleanContact(data)
+        local replaced = false
+        for index, contact in ipairs(profile.contacts) do
+            if tostring(contact.id) == nextContact.id then
+                profile.contacts[index] = nextContact
+                replaced = true
+                break
+            end
         end
-        saveProfile(active.phoneId, profile)
+        if not replaced then profile.contacts[#profile.contacts + 1] = nextContact end
+        syncContacts()
+    elseif action == 'editContact' then
+        profile.contacts = profile.contacts or {}
+        local found = false
+        for i, contact in ipairs(profile.contacts or {}) do
+            if tostring(contact.id) == tostring(data.id) then
+                profile.contacts[i] = cleanContact(data, contact)
+                found = true
+                break
+            end
+        end
+        if not found and data.id then profile.contacts[#profile.contacts + 1] = cleanContact(data) end
+        syncContacts()
     elseif action == 'removeContact' then
         for i = #(profile.contacts or {}), 1, -1 do
-            if profile.contacts[i].id == data.id then table.remove(profile.contacts, i) end
+            if tostring(profile.contacts[i].id) == tostring(data.id) then table.remove(profile.contacts, i) end
         end
-        saveProfile(active.phoneId, profile)
+        syncContacts()
+    elseif action == 'toggleFavoriteContact' then
+        for _, contact in ipairs(profile.contacts or {}) do
+            if tostring(contact.id) == tostring(data.id) then
+                contact.favorite = contact.favorite ~= true
+                break
+            end
+        end
+        syncContacts()
+    elseif action == 'blockNumber' or action == 'unblockNumber' then
+        local requestedNumber = normalizePhoneNumber(data.number)
+        for _, contact in ipairs(profile.contacts or {}) do
+            if normalizePhoneNumber(contact.number) == requestedNumber then
+                contact.blocked = action == 'blockNumber'
+            end
+        end
+        syncContacts()
     elseif action == 'sendMessage' then
         local targets = type(data.targetNumbers) == 'table' and data.targetNumbers or { data.to or data.number or data.recipient }
         for _, targetNumber in ipairs(targets) do
@@ -1459,6 +1627,7 @@ RegisterNetEvent('nexus-phone:nuiAction', function(action, data)
                 appendConversation(profile, conversationId, targetNumber, senderMessage, false)
 
                 local targetProfile = loadProfile({ phoneId = targetPhoneId, phoneDeviceId = targetPhoneId, phoneNumber = targetNumber, phoneFrame = Config.DefaultFrame })
+                local senderDisplayName = contactNameFor(targetProfile, active.phoneNumber, active.phoneNumber)
                 local incomingMessage = {
                     id = messageId, convId = conversationId, ['from'] = 'them', sender = active.phoneNumber,
                     text = senderMessage.text, type = senderMessage.type, mediaUrl = senderMessage.mediaUrl,
@@ -1466,8 +1635,28 @@ RegisterNetEvent('nexus-phone:nuiAction', function(action, data)
                 }
                 appendConversation(targetProfile, conversationId, active.phoneNumber, incomingMessage, true)
                 saveProfile(targetPhoneId, targetProfile)
-                local targetSrc = onlineSourceForPhoneId(targetPhoneId, false)
-                if targetSrc then TriggerClientEvent('nexus-phone:receiveMessage', targetSrc, incomingMessage) end
+                local targetSrc, targetIsSecondary, targetItem = onlineSourceForPhoneId(targetPhoneId, false)
+                if targetSrc then
+                    if targetIsSecondary then
+                        local targetItemMetadata = targetItem and type(targetItem.metadata) == 'table' and targetItem.metadata or {}
+                        TriggerClientEvent('nexus-phone:secondaryNotification', targetSrc, {
+                            kind = 'notification',
+                            id = messageId,
+                            deviceId = targetProfile.deviceId or targetPhoneId,
+                            phoneId = targetPhoneId,
+                            phoneNumber = targetNumber,
+                            frameId = targetItemMetadata.phoneFrame or frameForItem(targetItem and targetItem.name) or targetProfile.defaultFrame or Config.DefaultFrame,
+                            phoneLabel = targetItemMetadata.label,
+                            appId = 'messages',
+                            title = senderDisplayName or active.phoneNumber,
+                            body = incomingMessage.text,
+                            tile = 'bg-gradient-to-br from-app-blue to-app-sky',
+                            payload = { conversationId = conversationId, convId = conversationId },
+                        })
+                    else
+                        TriggerClientEvent('nexus-phone:receiveMessage', targetSrc, incomingMessage)
+                    end
+                end
             end
         end
         saveProfile(active.phoneId, profile)
@@ -1528,6 +1717,135 @@ AddEventHandler('onResourceStop', function(resourceName)
     end
 end)
 
+-- Központi, perzisztens telefonértesítés. Banki és más külső resource is ezt használhatja.
+-- A megfelelő telefonprofilt választja ki SeparatePhones=true/false módban is.
+function NexusPhonePushNotification(targetSrc, data)
+    targetSrc = tonumber(targetSrc)
+    data = type(data) == 'table' and data or {}
+    if not targetSrc or not GetPlayerName(targetSrc) then return false end
+
+    local active = GetActivePhoneDevice(targetSrc)
+    local phoneId, deviceId, phoneNumber, frameId, phoneLabel
+
+    if active then
+        phoneId = active.phoneId
+        deviceId = active.deviceId
+        phoneNumber = active.phoneNumber
+        frameId = active.frameId or active.itemFrameId or Config.DefaultFrame
+    else
+        local preferred = getPreferredInventoryPhone(targetSrc)
+        if preferred then
+            local metadata = type(preferred.metadata) == 'table' and cloneMetadata(preferred.metadata) or {}
+            local device, changed = ensureDevice(metadata, preferred.name)
+            if changed and preferred.slot and GetResourceState('ox_inventory') == 'started' then
+                pcall(function() exports.ox_inventory:SetMetadata(targetSrc, preferred.slot, device) end)
+            end
+            local context = makePhoneContext(targetSrc, device)
+            phoneId = context.phoneId
+            deviceId = device.phoneDeviceId
+            phoneNumber = context.phoneNumber
+            frameId = device.phoneFrame or frameForItem(preferred.name) or Config.DefaultFrame
+            phoneLabel = device.label
+        elseif not arePhonesSeparate() and Config.RequireItem == false then
+            -- Ha a szerver nem kér telefon itemet, shared módban stabil karakter-kulcs használható.
+            phoneId = getPhoneProfileId(targetSrc, 'shared')
+        end
+    end
+
+    if not phoneId then return false end
+
+    local profile = loadProfile({
+        phoneId = phoneId,
+        phoneDeviceId = deviceId or phoneId,
+        phoneNumber = phoneNumber,
+        phoneFrame = frameId or Config.DefaultFrame,
+    })
+
+    local appId = tostring(data.appId or data.app or 'phone')
+    local appNotifications = profile.settings and profile.settings.appNotifications
+    if type(appNotifications) == 'table' and appNotifications[appId] == false then
+        return false
+    end
+
+    local notification = {
+        id = tostring(data.id or ('notif-%d-%06d'):format(os.time(), math.random(0, 999999))),
+        appId = appId,
+        title = tostring(data.title or 'Értesítés'),
+        body = tostring(data.body or data.message or data.text or ''),
+        time = tostring(data.time or os.date('%H:%M')),
+        tile = data.tile,
+        payload = data.payload,
+    }
+
+    if data.persist ~= false then
+        profile.notifications = type(profile.notifications) == 'table' and profile.notifications or {}
+        table.insert(profile.notifications, 1, notification)
+        local historyLimit = math.max(1, tonumber(data.historyLimit) or 50)
+        while #profile.notifications > historyLimit do table.remove(profile.notifications) end
+    end
+
+    if data.badge ~= false then
+        profile.badges = type(profile.badges) == 'table' and profile.badges or {}
+        profile.badges[appId] = math.max(0, tonumber(profile.badges[appId]) or 0) + 1
+    end
+
+    saveProfile(phoneId, profile)
+
+    notification.phoneId = phoneId
+    notification.deviceId = deviceId
+    notification.phoneNumber = phoneNumber
+    notification.frameId = frameId
+    notification.phoneLabel = phoneLabel
+
+    if active and tostring(active.phoneId) == tostring(phoneId) then
+        TriggerClientEvent('nexus-phone:notification', targetSrc, notification)
+        if data.badge ~= false then
+            TriggerClientEvent('nexus-phone:setBadge', targetSrc, appId, profile.badges[appId], {
+                deviceId = deviceId,
+                phoneId = phoneId,
+            })
+        end
+    else
+        notification.kind = 'notification'
+        TriggerClientEvent('nexus-phone:secondaryNotification', targetSrc, notification)
+    end
+
+    return true, notification
+end
+
+RegisterNetEvent('nexus-phone:notifications:dismiss', function(notificationId)
+    local src = source
+    local active = GetActivePhoneDevice(src)
+    if not active or not notificationId then return end
+    local profile = loadProfile({
+        phoneId = active.phoneId,
+        phoneDeviceId = active.deviceId,
+        phoneNumber = active.phoneNumber,
+        phoneFrame = active.frameId or Config.DefaultFrame,
+    })
+    for index = #(profile.notifications or {}), 1, -1 do
+        if tostring(profile.notifications[index].id) == tostring(notificationId) then
+            table.remove(profile.notifications, index)
+            break
+        end
+    end
+    saveProfile(active.phoneId, profile)
+end)
+
+RegisterNetEvent('nexus-phone:notifications:clear', function()
+    local src = source
+    local active = GetActivePhoneDevice(src)
+    if not active then return end
+    local profile = loadProfile({
+        phoneId = active.phoneId,
+        phoneDeviceId = active.deviceId,
+        phoneNumber = active.phoneNumber,
+        phoneFrame = active.frameId or Config.DefaultFrame,
+    })
+    profile.notifications = {}
+    saveProfile(active.phoneId, profile)
+end)
+
 exports('CallNumber', function(callerSrc, number, name)
     return startPhoneCall(tonumber(callerSrc), { number = number, name = name })
 end)
@@ -1544,7 +1862,9 @@ end)
 
 exports('SetAppBadge', function(targetSrc, appId, count) TriggerClientEvent('nexus-phone:setBadge', targetSrc, appId, count) end)
 exports('ClearAppBadge', function(targetSrc, appId) TriggerClientEvent('nexus-phone:clearBadge', targetSrc, appId) end)
-exports('SendNotification', function(targetSrc, data) TriggerClientEvent('nexus-phone:notification', targetSrc, data) end)
+exports('SendNotification', function(targetSrc, data)
+    return NexusPhonePushNotification(targetSrc, data)
+end)
 exports('SendMessage', function(targetSrc, msgData) TriggerClientEvent('nexus-phone:receiveMessage', targetSrc, msgData) end)
 exports('SendMissedCall', function(targetSrc, callData) TriggerClientEvent('nexus-phone:missedCall', targetSrc, callData) end)
 

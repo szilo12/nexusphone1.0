@@ -82,6 +82,19 @@ type LegacyBankData = Partial<BankData> & {
   transactions?: BankTransaction[];
 };
 
+type BankMoneyChanged = {
+  moneyType?: "bank" | "cash" | "crypto";
+  direction?: "in" | "out";
+  amount?: number;
+  balance?: number | null;
+  reason?: string;
+  category?: string;
+  title?: string;
+  description?: string;
+  provider?: string;
+  occurredAt?: number;
+};
+
 type BankContextType = {
   data: BankData;
   balance: number;
@@ -227,26 +240,77 @@ export function BankProvider({ children }: { children: ReactNode }) {
 
   const addIncomingTransaction = useCallback((tx: Partial<BankTransaction> | null) => {
     if (!tx) return;
+    const raw = tx as Partial<BankTransaction> & { description?: string; desc?: string; type?: string };
+    const direction = tx.direction ?? (raw.type === "out" ? "out" : raw.type === "in" ? "in" : undefined);
+    const rawAmount = Number(tx.amount ?? 0);
+    const signedAmount = direction === "out" ? -Math.abs(rawAmount) : direction === "in" ? Math.abs(rawAmount) : rawAmount;
     const item: BankTransaction = {
       id: String(tx.id || `incoming-${Date.now()}`),
-      label: tx.label || (tx as any).description || (tx as any).desc || "Banki tranzakció",
-      amount: Number(tx.amount || 0),
+      label: tx.label || raw.description || raw.desc || "Banki tranzakció",
+      amount: signedAmount,
+      direction: direction ?? (signedAmount < 0 ? "out" : "in"),
       account: tx.account || "checking",
       date: tx.date || "Most",
     };
-    setBankDataState((previous) => ({
-      ...previous,
-      bankAccount: previous.bankAccount + item.amount,
-      balance: previous.balance + item.amount,
-      transactions: [item, ...previous.transactions.filter((entry) => entry.id !== item.id)],
-    }));
+    setBankDataState((previous) => {
+      const savings = item.account === "savings" ? previous.savings + item.amount : previous.savings;
+      const bankAccount = item.account === "savings" ? previous.bankAccount : previous.bankAccount + item.amount;
+      return {
+        ...previous,
+        bankAccount,
+        savings,
+        balance: previous.cash + bankAccount + savings,
+        transactions: [item, ...previous.transactions.filter((entry) => entry.id !== item.id)],
+      };
+    });
+  }, []);
+
+  const applyMoneyChange = useCallback((change: BankMoneyChanged | null) => {
+    if (!change || (change.moneyType !== "bank" && change.moneyType !== "cash")) return;
+    const amount = Math.abs(Number(change.amount ?? 0));
+    if (!Number.isFinite(amount) || amount <= 0) return;
+    const signedAmount = change.direction === "out" ? -amount : amount;
+    const authoritativeBalance = Number(change.balance);
+    const hasAuthoritativeBalance = change.balance !== null
+      && change.balance !== undefined
+      && Number.isFinite(authoritativeBalance);
+    const transaction: BankTransaction = {
+      id: `money-${change.occurredAt ?? Date.now()}-${change.moneyType}-${change.direction ?? "in"}-${amount}`,
+      label: change.description || change.title || change.reason || "Banki tranzakció",
+      amount: signedAmount,
+      direction: change.direction === "out" ? "out" : "in",
+      account: change.moneyType === "cash" ? "cash" : "checking",
+      status: "success",
+      date: "Most",
+      provider: change.provider,
+    };
+
+    setBankDataState((previous) => {
+      const bankAccount = change.moneyType === "bank"
+        ? (hasAuthoritativeBalance ? authoritativeBalance : previous.bankAccount + signedAmount)
+        : previous.bankAccount;
+      const cash = change.moneyType === "cash"
+        ? (hasAuthoritativeBalance ? authoritativeBalance : previous.cash + signedAmount)
+        : previous.cash;
+      return {
+        ...previous,
+        bankAccount,
+        cash,
+        balance: bankAccount + cash + previous.savings,
+        transactions: [transaction, ...previous.transactions.filter((entry) => entry.id !== transaction.id)],
+      };
+    });
   }, []);
 
   useNuiEvent<LegacyBankData>("setBankData", (data) => data && setBankData(data));
   useNuiEvent<Partial<BankTransaction>>("bankTransaction", addIncomingTransaction);
   useNuiEvent<Partial<BankTransaction>>("addTransaction", addIncomingTransaction);
   useNuiEvent<Partial<BankTransaction>>("bank:transaction", addIncomingTransaction);
+  useNuiEvent<BankMoneyChanged>("bank:moneyChanged", applyMoneyChange);
   useNuiEvent("bank:externalUpdate", () => { void refresh(); });
+  useNuiEvent("phone:deviceReady", () => {
+    if (isFiveMEnv()) void refresh();
+  });
 
   const transferMoney = useCallback(async (targetNumber: string, amount: number, note?: string) => {
     const result = await performAction("transfer", { target: targetNumber, amount, note: note || "" });
