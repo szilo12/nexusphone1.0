@@ -136,6 +136,8 @@ export function usePhone() {
       serverResourceName: settings.serverResourceName,
 
       // Phone Core
+      activeDeviceId: core.activeDeviceId,
+      activePhoneId: core.activePhoneId,
       locked: core.locked,
       lock: core.lock,
       unlock: core.unlock,

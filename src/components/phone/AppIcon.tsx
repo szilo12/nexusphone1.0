@@ -32,11 +32,15 @@ export function AppIcon({
     if (e.button !== 0 && e.pointerType === "mouse") return;
     const rect = e.currentTarget.getBoundingClientRect();
     const point = { x: e.clientX, y: e.clientY };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
     onPressStart?.(app, rect, point);
   };
 
   const handleClick = (e: MouseEvent) => {
-    if (isEditing) return;
+    // When drag handling is enabled, HomeScreen decides whether this gesture
+    // was a tap or a drag on pointer-up. Opening here as well could launch the
+    // app immediately after it had just been repositioned.
+    if (isEditing || onPressStart) return;
     onOpen?.(app.id);
   };
 

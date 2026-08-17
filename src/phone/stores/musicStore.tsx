@@ -199,7 +199,7 @@ interface MusicContextType {
 const MusicContext = createContext<MusicContextType | null>(null);
 
 export function MusicProvider({ children }: { children: React.ReactNode }) {
-  const { phoneNumber } = usePhoneCoreStore();
+  const { phoneNumber, activeDeviceId, activePhoneId } = usePhoneCoreStore();
   const [playlists, setPlaylists] = useState<Playlist[]>(() => {
     try {
       const saved = localStorage.getItem("nexus_music_library");
@@ -233,24 +233,32 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
   // FiveM sync on mount / phone change
   useEffect(() => {
     if (isFiveMEnv()) {
-      fetchNui("getMusicLibrary", { phoneNumber });
+      readyRef.current = false;
+      setIsPlaying(false);
+      setIsMediaActive(false);
+      setCurrentTrack(defaultTrack);
+      setCurrentPlaylistId(PRESET_PLAYLISTS[0]?.id || null);
+      setPlaybackPosition(0);
+      setPlaylists(PRESET_PLAYLISTS);
+      fetchNui("getMusicLibrary", { phoneNumber, deviceId: activeDeviceId, phoneId: activePhoneId });
     }
-  }, [phoneNumber]);
+  }, [phoneNumber, activeDeviceId, activePhoneId]);
 
   // FiveM incoming message handler
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
       if (event.data?.action === "setMusicLibrary") {
-        const incoming = event.data.payload?.playlists;
-        if (Array.isArray(incoming) && incoming.length > 0) {
-          setPlaylists(incoming);
-        }
+        const payload = event.data.payload || {};
+        if (payload.deviceId && payload.deviceId !== activeDeviceId) return;
+        if (payload.phoneId && activePhoneId && payload.phoneId !== activePhoneId) return;
+        const incoming = payload.playlists;
+        setPlaylists(Array.isArray(incoming) && incoming.length > 0 ? incoming : PRESET_PLAYLISTS);
         readyRef.current = true;
       }
     };
     window.addEventListener("message", handleMessage);
     return () => window.removeEventListener("message", handleMessage);
-  }, []);
+  }, [activeDeviceId, activePhoneId]);
 
   // Save changes locally and to FiveM
   useEffect(() => {
@@ -260,12 +268,17 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
       // ignore
     }
     if (isFiveMEnv()) {
+      if (!readyRef.current) return;
       const timer = window.setTimeout(() => {
-        fetchNui("saveMusicLibrary", { playlists });
+        fetchNui("saveMusicLibrary", {
+          playlists,
+          deviceId: activeDeviceId,
+          phoneId: activePhoneId,
+        });
       }, 300);
       return () => window.clearTimeout(timer);
     }
-  }, [playlists]);
+  }, [playlists, activeDeviceId, activePhoneId]);
 
   // Sync spatial / NUI sound changes to FiveM
   useEffect(() => {

@@ -288,6 +288,19 @@ local function instaActive(src)
     return activeDevices and activeDevices[src] or nil
 end
 
+local function instaRequestMatchesActive(active, data)
+    if not active or type(data) ~= 'table' then return false end
+    if data.deviceId and tostring(data.deviceId) ~= tostring(active.deviceId) then return false end
+    if data.phoneId and tostring(data.phoneId) ~= tostring(active.phoneId) then return false end
+    return true
+end
+
+local function instaSameDevice(left, right)
+    return left and right
+        and tostring(left.deviceId) == tostring(right.deviceId)
+        and tostring(left.phoneId) == tostring(right.phoneId)
+end
+
 local function instaProfileFrom(data)
     if type(data) ~= 'table' then return {} end
     if type(data.profile) == 'table' then return data.profile end
@@ -375,12 +388,16 @@ local function instaUserFromRow(row)
 end
 
 local function instaLoadFeed(src, profileData)
+    profileData = type(profileData) == 'table' and profileData or {}
+    local requestDevice = instaActive(src)
+    if not instaRequestMatchesActive(requestDevice, profileData) then return end
+
     if not instaWaitForSchema() then
         TriggerClientEvent('nexus-phone:instasnap:error', src, 'Az InstaSnap adatbázis nem érhető el.')
         return
     end
 
-    local viewer = instaEnsureUser(src, profileData or {})
+    local viewer = instaEnsureUser(src, profileData)
     if not viewer then
         TriggerClientEvent('nexus-phone:instasnap:error', src, 'Nincs aktív telefon az InstaSnap megnyitásához.')
         return
@@ -564,7 +581,11 @@ local function instaLoadFeed(src, profileData)
     end
 
     local walletBalance = MySQL.scalar.await('SELECT `balance` FROM `phone_instasnap_wallets` WHERE `identifier` = ? LIMIT 1', { viewer })
-    local bankBalance = Bridge and Bridge.GetBankBalance and Bridge.GetBankBalance(src) or 0
+    local bankBalance, bankProvider = 0, 'Bankszámla'
+    if Bridge and Bridge.GetBankBalance then
+        bankBalance, bankProvider = Bridge.GetBankBalance(src)
+        bankBalance = bankBalance or 0
+    end
     local walletTransactionRows = MySQL.query.await([[
         SELECT t.*, u.`username` AS counterparty_username,
             DATE_FORMAT(t.created_at, '%Y.%m.%d. %H:%i') AS created_at_text
@@ -589,10 +610,13 @@ local function instaLoadFeed(src, profileData)
         FROM `phone_instasnap_wallet_transactions` WHERE identifier = ?
     ]], { viewer }) or {}
 
+    if not instaSameDevice(requestDevice, instaActive(src)) then return end
+
     TriggerClientEvent('nexus-phone:instasnap:feed', src, {
         posts = posts, stories = stories, lives = lives, users = users, hashtags = hashtags,
-        currentUser = userMap[viewer], phoneId = viewer,
+        currentUser = userMap[viewer], phoneId = viewer, deviceId = requestDevice.deviceId,
         walletBalance = instaNumber(walletBalance), bankBalance = instaNumber(bankBalance),
+        bankProvider = bankProvider or (Bridge and Bridge.GetBankProviderName and Bridge.GetBankProviderName()) or 'Bankszámla',
         walletTransactions = walletTransactions,
         walletSummary = {
             totalSent = instaNumber(walletSummaryRow.total_sent),
@@ -615,23 +639,35 @@ local function instaSourceForIdentifier(identifier)
     return nil
 end
 
-local function instaWalletResult(src, success, message, balance)
-    TriggerClientEvent('nexus-phone:instasnap:walletResult', src, {
+local function instaWalletResult(src, success, message, balance, bankBalance, bankProvider, requestDevice)
+    local payload = {
         success = success == true,
         message = message,
         balance = instaNumber(balance)
-    })
+    }
+    if requestDevice then
+        payload.deviceId = requestDevice.deviceId
+        payload.phoneId = requestDevice.phoneId
+    end
+    if bankBalance ~= nil then payload.bankBalance = instaNumber(bankBalance) end
+    if bankProvider then payload.bankProvider = bankProvider end
+    TriggerClientEvent('nexus-phone:instasnap:walletResult', src, payload)
 end
 
 local function instaRun(src, data, callback)
+    data = type(data) == 'table' and data or {}
+    local requestDevice = instaActive(src)
+    if not instaRequestMatchesActive(requestDevice, data) then return end
+
     if not instaWaitForSchema() then
         TriggerClientEvent('nexus-phone:instasnap:error', src, 'Az InstaSnap adatbázis nem indult el.')
         return
     end
     local ok, err = pcall(function()
-        local identifier = instaEnsureUser(src, data or {})
+        local identifier = instaEnsureUser(src, data)
         if not identifier then error('Nincs aktív telefon.') end
-        callback(identifier)
+        if not instaSameDevice(requestDevice, instaActive(src)) then return end
+        callback(identifier, requestDevice)
     end)
     if not ok then
         print(('^1[NEXUS PHONE]^7 InstaSnap action failed for %s: %s'):format(tostring(src), tostring(err)))
@@ -962,22 +998,30 @@ end)
 
 RegisterNetEvent('nexus-phone:instasnap:topUpWallet', function(data)
     local src = source
-    instaRun(src, data, function(identifier)
+    instaRun(src, data, function(identifier, requestDevice)
         local amount = math.floor(instaNumber(data.amount))
         local allowed = amount == 500 or amount == 1000 or amount == 2500 or amount == 5000 or amount == 10000
         local currentBalance = MySQL.scalar.await('SELECT `balance` FROM `phone_instasnap_wallets` WHERE `identifier` = ?', { identifier })
         if not allowed then
-            instaWalletResult(src, false, 'Érvénytelen feltöltési összeg.', currentBalance)
+            instaWalletResult(src, false, 'Érvénytelen feltöltési összeg.', currentBalance, nil, nil, requestDevice)
             return
         end
 
-        local bankBalance = Bridge and Bridge.GetBankBalance and Bridge.GetBankBalance(src) or nil
+        local bankBalance, bankProvider = nil, nil
+        if Bridge and Bridge.GetBankBalance then
+            bankBalance, bankProvider = Bridge.GetBankBalance(src)
+        end
         if bankBalance == nil then
-            instaWalletResult(src, false, 'A szerver bankrendszere nem támogatja az InstaSnap feltöltést.', currentBalance)
+            instaWalletResult(src, false, 'A banki kapcsolat nem érhető el. Próbáld újra, vagy szólj egy adminnak.', currentBalance, nil, bankProvider, requestDevice)
             return
         end
-        if bankBalance < amount or not Bridge.RemoveBankMoney(src, amount, 'InstaSnap Live feltöltés') then
-            instaWalletResult(src, false, 'Nincs elegendő pénz a bankszámládon.', currentBalance)
+        if bankBalance < amount then
+            instaWalletResult(src, false, ('Nincs elegendő banki fedezet. Elérhető: $%d, szükséges: $%d.'):format(bankBalance, amount), currentBalance, bankBalance, bankProvider, requestDevice)
+            return
+        end
+        if not Bridge.RemoveBankMoney(src, amount, 'InstaSnap Live feltöltés') then
+            local refreshedBalance = Bridge.GetBankBalance(src)
+            instaWalletResult(src, false, 'A bank engedélyezte az egyenleget, de a terhelés nem sikerült. Próbáld újra.', currentBalance, refreshedBalance, bankProvider, requestDevice)
             return
         end
 
@@ -996,13 +1040,14 @@ RegisterNetEvent('nexus-phone:instasnap:topUpWallet', function(data)
         TriggerClientEvent('nexus-phone:bankTransaction', src, {
             id = instaRandomId('instasnap_topup'), label = 'InstaSnap Live egyenleg feltöltés', amount = -amount
         })
-        instaWalletResult(src, true, ('Sikeres feltöltés: $%d'):format(amount), newBalance)
+        local remainingBankBalance = Bridge.GetBankBalance(src)
+        instaWalletResult(src, true, ('Sikeres feltöltés: $%d'):format(amount), newBalance, remainingBankBalance, bankProvider, requestDevice)
     end)
 end)
 
 RegisterNetEvent('nexus-phone:instasnap:sendTip', function(data)
     local src = source
-    instaRun(src, data, function(identifier)
+    instaRun(src, data, function(identifier, requestDevice)
         local liveId = instaId(data.liveId)
         local amount = math.max(0, math.min(1000000, math.floor(instaNumber(data.amount))))
         if not liveId or amount <= 0 then return end
@@ -1012,17 +1057,17 @@ RegisterNetEvent('nexus-phone:instasnap:sendTip', function(data)
         local live = MySQL.single.await('SELECT `streamer_identifier` FROM `phone_instasnap_lives` WHERE `id` = ? AND `is_live` = 1 LIMIT 1', { liveId })
         local currentBalance = MySQL.scalar.await('SELECT `balance` FROM `phone_instasnap_wallets` WHERE `identifier` = ?', { identifier })
         if not live then
-            instaWalletResult(src, false, 'Ez az élő adás már befejeződött.', currentBalance)
+            instaWalletResult(src, false, 'Ez az élő adás már befejeződött.', currentBalance, nil, nil, requestDevice)
             return
         end
         if tostring(live.streamer_identifier) == tostring(identifier) then
-            instaWalletResult(src, false, 'A saját élő adásodnak nem küldhetsz ajándékot.', currentBalance)
+            instaWalletResult(src, false, 'A saját élő adásodnak nem küldhetsz ajándékot.', currentBalance, nil, nil, requestDevice)
             return
         end
 
         local debited = MySQL.update.await('UPDATE `phone_instasnap_wallets` SET `balance` = `balance` - ? WHERE `identifier` = ? AND `balance` >= ?', { amount, identifier, amount })
         if instaNumber(debited) < 1 then
-            instaWalletResult(src, false, 'Nincs elegendő InstaSnap Live-egyenleged.', currentBalance)
+            instaWalletResult(src, false, 'Nincs elegendő InstaSnap Live-egyenleged.', currentBalance, nil, nil, requestDevice)
             return
         end
 
@@ -1054,7 +1099,7 @@ RegisterNetEvent('nexus-phone:instasnap:sendTip', function(data)
         end
 
         local newBalance = MySQL.scalar.await('SELECT `balance` FROM `phone_instasnap_wallets` WHERE `identifier` = ?', { identifier })
-        instaWalletResult(src, true, ('%s elküldve.'):format(gift ~= '' and gift or 'Ajándék'), newBalance)
+        instaWalletResult(src, true, ('%s elküldve.'):format(gift ~= '' and gift or 'Ajándék'), newBalance, nil, nil, requestDevice)
         local streamerSrc = instaSourceForIdentifier(live.streamer_identifier)
         if streamerSrc then
             TriggerClientEvent('nexus-phone:notification', streamerSrc, {

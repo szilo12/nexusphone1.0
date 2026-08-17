@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { PhoneDevice } from "./PhoneDevice";
+import { HiddenPhonePeek } from "./HiddenPhonePeek";
 import {
   PhoneProvider,
   useContactsStore,
@@ -14,16 +15,20 @@ import {
 } from "@/phone/store";
 import { fetchNui, isFiveMBuildMode, isFiveMEnv } from "@/lib/nui";
 import { useNuiEvent } from "@/hooks/useNuiEvent";
-import { Smartphone, Eye, EyeOff, Radio } from "lucide-react";
+import { Smartphone, Eye, EyeOff, Radio, Bell, PhoneCall } from "lucide-react";
 import { getFrame } from "@/phone/frames";
+import {
+  DEFAULT_HIDDEN_PEEK_CONFIG,
+  type HiddenPhonePeekConfig,
+} from "@/phone/config";
 
 function PhoneAppContent() {
   const { frameId, setLocale, setFrameId, setAllowFrameChange, phoneScale } = useSettingsStore();
-  const { setPhoneNumber } = usePhoneCoreStore();
-  const { setNotifications } = useNotificationsStore();
+  const { setPhoneNumber, activeDeviceId, openApp } = usePhoneCoreStore();
+  const { setNotifications, notify, clearHeadsUp } = useNotificationsStore();
   const { setContacts } = useContactsStore();
   const { setConversations } = useMessagesStore();
-  const { setCallHistory } = useCallsStore();
+  const { setCallHistory, callState, receiveCall, answerCall, endCall } = useCallsStore();
   const { setBankData } = useBankStore();
   const { setBadges } = useAppsStore();
 
@@ -31,6 +36,7 @@ function PhoneAppContent() {
   const [showGameSim, setShowGameSim] = useState(false);
   const [isCaptureHidden, setIsCaptureHidden] = useState(false);
   const [cameraOrientation, setCameraOrientation] = useState<"portrait" | "landscape">("portrait");
+  const [peekConfig, setPeekConfig] = useState<HiddenPhonePeekConfig>(DEFAULT_HIDDEN_PEEK_CONFIG);
   const isFiveM = isFiveMEnv();
   const isFiveMBuild = isFiveMBuildMode();
   const activeFrame = getFrame(frameId);
@@ -88,6 +94,10 @@ function PhoneAppContent() {
       window.dispatchEvent(new CustomEvent("nexus-phone:hydrate-settings", { detail: data }));
     }
   });
+  useNuiEvent<Partial<HiddenPhonePeekConfig>>("phone:peekConfig", (data) => {
+    if (!data || typeof data !== "object") return;
+    setPeekConfig((current) => ({ ...current, ...data }));
+  });
 
   // On mount in FiveM, request configuration and initial data from Lua client
   useEffect(() => {
@@ -104,6 +114,7 @@ function PhoneAppContent() {
         bankData?: any;
         badges?: Record<string, number>;
         settings?: Record<string, unknown>;
+        peekConfig?: Partial<HiddenPhonePeekConfig>;
       }>("getPhoneData").then((data) => {
         if (!data) return;
         if (data.locale === "hu" || data.locale === "en") setLocale(data.locale);
@@ -118,6 +129,9 @@ function PhoneAppContent() {
         if (data.badges && typeof data.badges === "object") setBadges(data.badges);
         if (data.settings && typeof data.settings === "object") {
           window.dispatchEvent(new CustomEvent("nexus-phone:hydrate-settings", { detail: data.settings }));
+        }
+        if (data.peekConfig && typeof data.peekConfig === "object") {
+          setPeekConfig((current) => ({ ...current, ...data.peekConfig }));
         }
       });
     }
@@ -137,6 +151,45 @@ function PhoneAppContent() {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isFiveM]);
+
+  const openFromPeek = async (appId?: string, payload?: unknown) => {
+    clearHeadsUp();
+    if (isFiveM) {
+      await fetchNui("openFromPeek", { appId, payload });
+      return;
+    }
+    setVisible(true);
+    if (appId) openApp(appId === "calls" ? "phone" : appId, payload);
+  };
+
+  const acceptPeekCall = async () => {
+    if (isFiveM) {
+      await fetchNui("openFromPeek", { appId: "phone", reason: "incoming_call" });
+    } else {
+      setVisible(true);
+    }
+    answerCall();
+  };
+
+  const testHiddenNotification = () => {
+    if (callState) endCall();
+    setVisible(false);
+    window.setTimeout(() => {
+      notify({
+        appId: "messages",
+        title: "Új Nexus üzenet",
+        body: "Ez a zárt telefon modern értesítés-előnézete. Három másodperc múlva eltűnik.",
+        tile: "bg-gradient-to-br from-sky-400 to-indigo-600",
+        payload: { previewTest: true },
+      });
+    }, 120);
+  };
+
+  const testIncomingCall = () => {
+    if (callState) endCall();
+    setVisible(false);
+    window.setTimeout(() => receiveCall("555-0137", "Nexus teszthívás"), callState ? 220 : 120);
+  };
 
   // FiveM Mode: transparent full-screen overlay with bottom-right alignment
   if (isFiveMBuild || isFiveM) {
@@ -167,11 +220,18 @@ function PhoneAppContent() {
                     : "opacity 0.04s ease"
                 }}
               >
-                <PhoneDevice />
+                <PhoneDevice key={activeDeviceId ?? "fivem-device"} />
               </div>
             </motion.div>
           )}
         </AnimatePresence>
+        {!visible && (
+          <HiddenPhonePeek
+            config={peekConfig}
+            onOpenNotification={openFromPeek}
+            onAcceptCall={acceptPeekCall}
+          />
+        )}
       </div>
     );
   }
@@ -209,6 +269,23 @@ function PhoneAppContent() {
           {visible ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
           {visible ? "Elrejtés" : "Megjelenítés"}
         </button>
+        <span className="text-slate-600">|</span>
+        <button
+          onClick={testHiddenNotification}
+          className="flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-white transition-colors cursor-pointer"
+          title="Zárt telefonos értesítés tesztelése"
+        >
+          <Bell className="w-3 h-3 text-cyan-300" />
+          Értesítés teszt
+        </button>
+        <button
+          onClick={testIncomingCall}
+          className="flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-white transition-colors cursor-pointer"
+          title="Zárt telefonos bejövő hívás tesztelése"
+        >
+          <PhoneCall className="w-3 h-3 text-emerald-300" />
+          Hívás teszt
+        </button>
       </div>
 
       <AnimatePresence mode="wait">
@@ -233,29 +310,18 @@ function PhoneAppContent() {
                   : undefined,
               }}
             >
-              <PhoneDevice />
+              <PhoneDevice key={activeDeviceId ?? "preview-device"} />
             </div>
           </motion.div>
-        ) : (
-          <motion.div
-            key="phone-hidden-placeholder"
-            initial={{ opacity: 0, scale: 0.9 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.9 }}
-            transition={{ duration: 0.2 }}
-            className="pointer-events-auto flex flex-col items-center justify-center gap-3 text-slate-400 bg-slate-900/90 p-8 rounded-2xl border border-slate-700/50 max-w-sm text-center shadow-2xl m-auto"
-          >
-            <Smartphone className="w-12 h-12 text-slate-500" />
-            <p className="text-sm font-medium text-slate-300">A telefon rejtett állapotban van (NUI hidden)</p>
-            <button
-              onClick={() => setVisible(true)}
-              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg shadow transition-all cursor-pointer"
-            >
-              Telefon megnyitása
-            </button>
-          </motion.div>
-        )}
+        ) : null}
       </AnimatePresence>
+      {!visible && (
+        <HiddenPhonePeek
+          config={peekConfig}
+          onOpenNotification={openFromPeek}
+          onAcceptCall={acceptPeekCall}
+        />
+      )}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { SEED_CALLS } from "../data";
 import type { CallEntry, CallState } from "../types";
 import { fetchNui, isFiveMEnv } from "@/lib/nui";
@@ -10,6 +10,20 @@ const now = () =>
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 
+type CallEventPayload = {
+  deviceId?: string;
+  phoneId?: string;
+  callId?: string;
+  status?: CallState["status"];
+  reason?: string;
+  number?: string;
+  name?: string;
+  caller?: string;
+  callerName?: string;
+  voiceProvider?: string;
+  record?: CallEntry;
+};
+
 type CallsContextType = {
   callHistory: CallEntry[];
   setCallHistory: (calls: CallEntry[]) => void;
@@ -17,7 +31,7 @@ type CallsContextType = {
   startCall: (number: string, name?: string) => void;
   receiveCall: (number: string, name?: string) => void;
   answerCall: () => void;
-  markCallAnswered: () => void;
+  markCallAnswered: (payload?: CallEventPayload) => void;
   endCall: () => void;
 };
 
@@ -27,6 +41,24 @@ export function CallsProvider({ children }: { children: ReactNode }) {
   const [callHistory, setCallHistoryState] = useState<CallEntry[]>(SEED_CALLS);
   const [callState, setCallState] = useState<CallState | null>(null);
   const { notify } = useNotificationsStore();
+  const activeDeviceRef = useRef<{ deviceId: string; phoneId?: string } | null>(null);
+
+  const matchesActiveDevice = useCallback((payload?: CallEventPayload) => {
+    if (!isFiveMEnv()) return true;
+    const active = activeDeviceRef.current;
+    if (!active) return false;
+    if (payload?.deviceId && payload.deviceId !== active.deviceId) return false;
+    if (payload?.phoneId && active.phoneId && payload.phoneId !== active.phoneId) return false;
+    return true;
+  }, []);
+
+  const addHistoryRecord = useCallback((record?: CallEntry) => {
+    if (!record?.id || !record.number) return;
+    setCallHistoryState((history) => {
+      const withoutDuplicate = history.filter((entry) => entry.id !== record.id);
+      return [record, ...withoutDuplicate].slice(0, 100);
+    });
+  }, []);
 
   const receiveCall = useCallback((number: string, name?: string) => {
     setCallState({
@@ -36,31 +68,94 @@ export function CallsProvider({ children }: { children: ReactNode }) {
       incoming: true,
       answered: false,
       seconds: 0,
+      status: "incoming",
     });
   }, []);
 
-  const markCallAnswered = useCallback(() => {
-    setCallState((c) => (c ? { ...c, answered: true, seconds: 0 } : c));
+  const markCallAnswered = useCallback((payload?: CallEventPayload) => {
+    setCallState((current) =>
+      current
+        ? {
+            ...current,
+            callId: payload?.callId ?? current.callId,
+            voiceProvider: payload?.voiceProvider ?? current.voiceProvider,
+            answered: true,
+            status: "active",
+            reason: undefined,
+            seconds: 0,
+          }
+        : current,
+    );
   }, []);
 
-  // NUI Event Listeners
   useNuiEvent<CallEntry[]>("setCallHistory", (calls) => {
-    if (Array.isArray(calls)) {
-      setCallHistoryState(calls);
-    }
+    if (Array.isArray(calls)) setCallHistoryState(calls);
   });
 
-  useNuiEvent<{ number?: string; name?: string; caller?: string; callerName?: string }>("receiveCall", (data) => {
-    const num = data?.number || data?.caller || "Ismeretlen";
-    const name = data?.name || data?.callerName || num;
-    receiveCall(num, name);
+  useNuiEvent<{ deviceId?: string; phoneId?: string }>("phone:deviceReady", (data) => {
+    activeDeviceRef.current = typeof data?.deviceId === "string"
+      ? { deviceId: data.deviceId, phoneId: data.phoneId }
+      : null;
+    setCallState(null);
+    setCallHistoryState([]);
   });
 
-  useNuiEvent<void>("callAnswered", () => {
-    markCallAnswered();
+  useNuiEvent("phone:deviceClosed", () => {
+    activeDeviceRef.current = null;
+    setCallState(null);
+    setCallHistoryState([]);
   });
 
-  useNuiEvent<{ number?: string; name?: string } | any>("missedCall", (data) => {
+  useNuiEvent<CallEventPayload>("receiveCall", (data) => {
+    if (!matchesActiveDevice(data)) return;
+    const number = data?.number || data?.caller || "Ismeretlen";
+    setCallState({
+      active: true,
+      callId: data?.callId,
+      number,
+      name: data?.name || data?.callerName || number,
+      incoming: true,
+      answered: false,
+      seconds: 0,
+      status: "incoming",
+      voiceProvider: data?.voiceProvider,
+    });
+  });
+
+  useNuiEvent<CallEventPayload>("callAnswered", (data) => {
+    if (!matchesActiveDevice(data)) return;
+    markCallAnswered(data);
+  });
+
+  useNuiEvent<CallEventPayload>("callStatus", (data) => {
+    if (!data || !matchesActiveDevice(data)) return;
+    addHistoryRecord(data.record);
+    setCallState((current) => {
+      if (!current && !data.number) return current;
+      const base: CallState = current ?? {
+        active: true,
+        name: data.name || data.number || "Ismeretlen",
+        number: data.number || "Ismeretlen",
+        incoming: false,
+        answered: false,
+        seconds: 0,
+      };
+      return {
+        ...base,
+        callId: data.callId ?? base.callId,
+        name: data.name ?? base.name,
+        number: data.number ?? base.number,
+        status: data.status ?? base.status,
+        reason: data.reason,
+        voiceProvider: data.voiceProvider ?? base.voiceProvider,
+        answered: data.status === "active" ? true : base.answered,
+      };
+    });
+  });
+
+  useNuiEvent<CallEventPayload>("missedCall", (data) => {
+    if (!matchesActiveDevice(data)) return;
+    addHistoryRecord(data?.record);
     const callerName = data?.name || data?.number || "Ismeretlen hívó";
     notify({
       appId: "calls",
@@ -70,21 +165,23 @@ export function CallsProvider({ children }: { children: ReactNode }) {
     });
   });
 
-  useNuiEvent<void>("endCall", () => {
+  useNuiEvent<CallEventPayload>("endCall", (data) => {
+    if (!matchesActiveDevice(data)) return;
+    addHistoryRecord(data?.record);
     setCallState(null);
   });
 
-  // Call timer
   useEffect(() => {
     if (!callState?.answered) return;
     const interval = setInterval(
-      () => setCallState((c) => (c ? { ...c, seconds: c.seconds + 1 } : c)),
+      () => setCallState((current) => (current ? { ...current, seconds: current.seconds + 1 } : current)),
       1000,
     );
     return () => clearInterval(interval);
   }, [callState?.answered]);
 
   const startCall = useCallback((number: string, name?: string) => {
+    const requestDevice = activeDeviceRef.current;
     setCallState({
       active: true,
       number,
@@ -92,43 +189,64 @@ export function CallsProvider({ children }: { children: ReactNode }) {
       incoming: false,
       answered: false,
       seconds: 0,
+      status: "dialing",
     });
 
     if (isFiveMEnv()) {
-      fetchNui("startCall", { number });
+      void fetchNui<{ ok?: boolean; error?: string }>("startCall", {
+        number,
+        name,
+        deviceId: requestDevice?.deviceId,
+        phoneId: requestDevice?.phoneId,
+      }).then((result) => {
+        if (activeDeviceRef.current?.deviceId !== requestDevice?.deviceId) return;
+        if (result?.ok === false) {
+          setCallState((current) =>
+            current ? { ...current, status: "failed", reason: result.error || "call_failed" } : current,
+          );
+        }
+      });
     }
   }, []);
 
   const answerCall = useCallback(() => {
-    setCallState((c) => (c ? { ...c, answered: true } : c));
-
+    setCallState((current) => (current ? { ...current, status: "connecting" } : current));
     if (isFiveMEnv()) {
-      fetchNui("answerCall");
+      void fetchNui("answerCall", {
+        callId: callState?.callId,
+        deviceId: activeDeviceRef.current?.deviceId,
+        phoneId: activeDeviceRef.current?.phoneId,
+      });
+    } else {
+      markCallAnswered();
     }
-  }, []);
+  }, [callState?.callId, markCallAnswered]);
 
   const endCall = useCallback(() => {
-    setCallState((c) => {
-      if (c) {
-        const record: CallEntry = {
-          id: uid(),
-          name: c.name === c.number ? undefined : c.name,
-          number: c.number,
-          direction: c.incoming ? "incoming" : "outgoing",
-          missed: !c.answered,
-          time: now(),
-          duration: c.seconds,
-        };
+    if (isFiveMEnv()) {
+      setCallState((current) => (current ? { ...current, status: "ending" } : current));
+      void fetchNui("endCall", {
+        callId: callState?.callId,
+        deviceId: activeDeviceRef.current?.deviceId,
+        phoneId: activeDeviceRef.current?.phoneId,
+      });
+      return;
+    }
 
-        setCallHistoryState((h) => [record, ...h]);
-
-        if (isFiveMEnv()) {
-          fetchNui("endCall", record);
-        }
-      }
+    setCallState((current) => {
+      if (!current) return null;
+      addHistoryRecord({
+        id: uid(),
+        name: current.name === current.number ? undefined : current.name,
+        number: current.number,
+        direction: current.incoming ? "incoming" : "outgoing",
+        missed: !current.answered,
+        time: now(),
+        duration: current.seconds,
+      });
       return null;
     });
-  }, []);
+  }, [addHistoryRecord, callState?.callId]);
 
   return (
     <CallsContext.Provider

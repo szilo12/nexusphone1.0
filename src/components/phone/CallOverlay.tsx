@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Phone, PhoneOff, Mic, Volume2, Video, Plus, Grid3X3, User, MessageSquare } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Phone, PhoneOff, Mic, Volume2, User, MessageSquare } from "lucide-react";
 import { usePhone } from "@/phone/store";
 import { StatusBar } from "./StatusBar";
 import { fetchNui, isFiveMEnv } from "@/lib/nui";
@@ -9,6 +9,11 @@ export function CallOverlay() {
   const [quickReplyOpen, setQuickReplyOpen] = useState(false);
   const [speaker, setSpeaker] = useState(false);
   const [muted, setMuted] = useState(false);
+
+  useEffect(() => {
+    setSpeaker(false);
+    setMuted(false);
+  }, [callState?.callId]);
 
   if (!callState) return null;
 
@@ -37,11 +42,32 @@ export function CallOverlay() {
   const actions = [
     { icon: Volume2, label: t("speaker") || "Speaker", active: speaker, onClick: () => updateAudio(!speaker, muted) },
     { icon: Mic, label: t("mute") || "Mute", active: muted, onClick: () => updateAudio(speaker, !muted) },
-    { icon: Video, label: t("video") || "Video" },
-    { icon: Plus, label: t("addCall") || "Add" },
-    { icon: Grid3X3, label: t("keypad") || "Keypad" },
-    { icon: User, label: t("contacts") || "Contacts" },
   ];
+
+  const statusText = (() => {
+    if (callState.answered || callState.status === "active") return `${mm}:${ss}`;
+    if (callState.status === "connecting") return "Kapcsolódás…";
+    if (callState.status === "ending") return "Hívás bontása…";
+    if (callState.status === "failed") {
+      const reasons: Record<string, string> = {
+        invalid_number: "Nem kapcsolható telefonszám",
+        self_call: "A saját számod nem hívható",
+        busy: "A hívott fél foglalt",
+        unavailable: "A hívott fél nem elérhető",
+        airplane_mode: "A repülőgép mód aktív",
+        already_in_call: "Már folyamatban van egy hívás",
+        no_answer: "A hívott fél nem válaszol",
+        declined: "A hívást elutasították",
+        disconnected: "A kapcsolat megszakadt",
+        call_failed: "A hívás nem indítható",
+        call_disabled: "A hívás funkció ki van kapcsolva",
+      };
+      return reasons[callState.reason || ""] || "A hívás sikertelen";
+    }
+    if (callState.incoming) return t("incoming") || "Bejövő hívás…";
+    if (callState.status === "ringing") return "Kicseng…";
+    return t("calling") || "Tárcsázás…";
+  })();
 
   return (
     <div className="absolute inset-0 z-[80] flex flex-col bg-slate-950 text-white select-none">
@@ -61,7 +87,7 @@ export function CallOverlay() {
         <p className="text-[26px] font-bold tracking-tight">{callState.name}</p>
         <p className="mt-1 text-[14px] text-white/70 font-mono">{callState.number}</p>
         <p className="mt-2 text-[13px] font-medium text-app-sky">
-          {callState.answered ? `${mm}:${ss}` : callState.incoming ? (t("incoming") || "Incoming call...") : (t("calling") || "Calling...")}
+          {statusText}
         </p>
       </div>
 
@@ -97,7 +123,7 @@ export function CallOverlay() {
 
       <div className="mt-auto px-8 pb-10">
         {callState.answered && (
-          <div className="mb-8 grid grid-cols-3 gap-y-5 rounded-3xl bg-white/10 p-5 backdrop-blur-md">
+          <div className="mx-auto mb-8 grid w-52 grid-cols-2 gap-5 rounded-3xl bg-white/10 p-5 backdrop-blur-md">
             {actions.map((a) => {
               const Icon = a.icon;
               return (
@@ -119,13 +145,14 @@ export function CallOverlay() {
 
         {!quickReplyOpen && (
           <div className="flex items-center justify-center gap-8">
-            {callState.incoming && !callState.answered && (
+            {callState.incoming && !callState.answered && callState.status !== "ending" && callState.status !== "failed" && (
               <>
                 {/* Accept */}
                 <button
                   type="button"
                   aria-label={t("answer")}
                   onClick={answerCall}
+                  disabled={callState.status === "connecting"}
                   className="flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500 text-white shadow-lg shadow-emerald-500/40 active:scale-90 transition-all"
                 >
                   <Phone className="h-7 w-7" />
@@ -143,14 +170,17 @@ export function CallOverlay() {
             )}
 
             {/* Decline / End call */}
-            <button
-              type="button"
-              aria-label={t("endCall")}
-              onClick={endCall}
-              className="flex h-16 w-16 items-center justify-center rounded-full bg-red-600 text-white shadow-lg shadow-red-600/40 active:scale-90 transition-all"
-            >
-              <PhoneOff className="h-7 w-7" />
-            </button>
+            {callState.status !== "failed" && (
+              <button
+                type="button"
+                aria-label={t("endCall")}
+                onClick={endCall}
+                disabled={callState.status === "ending"}
+                className="flex h-16 w-16 items-center justify-center rounded-full bg-red-600 text-white shadow-lg shadow-red-600/40 active:scale-90 transition-all disabled:opacity-50"
+              >
+                <PhoneOff className="h-7 w-7" />
+              </button>
+            )}
           </div>
         )}
       </div>

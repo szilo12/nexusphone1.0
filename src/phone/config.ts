@@ -32,6 +32,28 @@ export type PhoneConfig = {
   dockApps: string[];
   /** ha a beállítás varázsló ki van hagyva, ez lesz a tulajdonos neve */
   defaultOwnerName: string;
+  /** Zárt telefonnál megjelenő, részleges értesítés- és hívás-előnézet. */
+  hiddenPeek: HiddenPhonePeekConfig;
+};
+
+export type HiddenPhonePeekConfig = {
+  enabled: boolean;
+  showNotifications: boolean;
+  /** Normál értesítés láthatósága ezredmásodpercben. */
+  notificationDurationMs: number;
+  showIncomingCalls: boolean;
+  /** 0 = a bejövő hívás végéig látható. */
+  incomingCallDurationMs: number;
+  allowCallActions: boolean;
+};
+
+export const DEFAULT_HIDDEN_PEEK_CONFIG: HiddenPhonePeekConfig = {
+  enabled: true,
+  showNotifications: true,
+  notificationDurationMs: 3000,
+  showIncomingCalls: true,
+  incomingCallDurationMs: 0,
+  allowCallActions: true,
 };
 
 export const PHONE_CONFIG: PhoneConfig = {
@@ -59,4 +81,5 @@ export const PHONE_CONFIG: PhoneConfig = {
   ],
   dockApps: ["phone", "messages", "camera", "settings"],
   defaultOwnerName: "",
+  hiddenPeek: DEFAULT_HIDDEN_PEEK_CONFIG,
 };

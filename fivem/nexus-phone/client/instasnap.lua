@@ -1,6 +1,15 @@
 local function registerInstaSnapCallback(name, serverEvent)
     RegisterNUICallback(name, function(data, cb)
-        TriggerServerEvent(serverEvent, type(data) == 'table' and data or {})
+        local payload = type(data) == 'table' and data or {}
+        local active = NexusPhoneGetActiveDeviceContext and NexusPhoneGetActiveDeviceContext() or nil
+        if not active then
+            cb({ ok = false, error = 'Nincs aktív telefon.' })
+            return
+        end
+
+        payload.deviceId = active.deviceId
+        payload.phoneId = active.phoneId
+        TriggerServerEvent(serverEvent, payload)
         cb({ ok = true })
     end)
 end
@@ -27,6 +36,10 @@ registerInstaSnapCallback('instasnap_sendTip', 'nexus-phone:instasnap:sendTip')
 registerInstaSnapCallback('instasnap_topUpWallet', 'nexus-phone:instasnap:topUpWallet')
 
 RegisterNetEvent('nexus-phone:instasnap:feed', function(payload)
+    if type(payload) == 'table' and NexusPhoneMatchesActiveDevice
+        and not NexusPhoneMatchesActiveDevice(payload.deviceId, payload.phoneId) then
+        return
+    end
     SendNUIMessage({ action = 'instasnap:feed', payload = payload or {} })
 end)
 
@@ -39,5 +52,9 @@ RegisterNetEvent('nexus-phone:instasnap:error', function(message)
 end)
 
 RegisterNetEvent('nexus-phone:instasnap:walletResult', function(payload)
+    if type(payload) == 'table' and NexusPhoneMatchesActiveDevice
+        and not NexusPhoneMatchesActiveDevice(payload.deviceId, payload.phoneId) then
+        return
+    end
     SendNUIMessage({ action = 'instasnap:walletResult', payload = payload or {} })
 end)

@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useState, type ReactNode } from
 import { SEED_NOTIFICATIONS } from "../data";
 import type { PhoneNotification } from "../types";
 import { useNuiEvent } from "@/hooks/useNuiEvent";
+import { isFiveMEnv } from "@/lib/nui";
 
 const now = () =>
   new Date().toLocaleTimeString("hu-HU", { hour: "2-digit", minute: "2-digit" });
@@ -50,6 +51,19 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // NUI Event Listeners
+  useNuiEvent("phone:deviceReady", () => {
+    if (!isFiveMEnv()) return;
+    setNotificationsState([]);
+    setLatestHeadsUp(null);
+  });
+
+  useNuiEvent<{ preserveHeadsUp?: boolean }>("phone:deviceClosed", (data) => {
+    if (!isFiveMEnv()) return;
+    if (data?.preserveHeadsUp) return;
+    setNotificationsState([]);
+    setLatestHeadsUp(null);
+  });
+
   useNuiEvent<PhoneNotification[]>("setNotifications", (list) => {
     if (Array.isArray(list)) {
       setNotificationsState(list);
@@ -63,6 +77,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
         title: data.title || "Értesítés",
         body: data.body || data.message || data.text || "",
         tile: data.tile,
+        payload: data.payload,
         time: data.time || now(),
       });
     }
@@ -75,6 +90,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
         title: data.title || "Értesítés",
         body: data.body || data.message || data.text || "",
         tile: data.tile,
+        payload: data.payload,
         time: data.time || now(),
       });
     }
@@ -87,6 +103,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
         title: data.title || "Értesítés",
         body: data.body || data.message || data.text || "",
         tile: data.tile,
+        payload: data.payload,
         time: data.time || now(),
       });
     }

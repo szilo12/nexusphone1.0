@@ -73,7 +73,7 @@ type InstallContextType = {
 const InstallContext = createContext<InstallContextType | null>(null);
 
 export function InstallProvider({ children }: { children: ReactNode }) {
-  const { phoneNumber } = usePhoneCoreStore();
+  const { phoneNumber, activeDeviceId, activePhoneId } = usePhoneCoreStore();
   const [state, setState] = useState<PhoneInstallState>(DEFAULT_STATE);
   const [progress, setProgress] = useState<Record<string, number>>({});
   const timers = useRef<Record<string, ReturnType<typeof setInterval>>>({});
@@ -86,15 +86,17 @@ export function InstallProvider({ children }: { children: ReactNode }) {
 
     if (isFiveMEnv()) {
       // szerver oldali forrás (perzisztens adatbázis) felülírja a helyi másolatot
-      fetchNui("getInstalledApps", { phoneNumber });
+      fetchNui("getInstalledApps", { phoneNumber, deviceId: activeDeviceId, phoneId: activePhoneId });
     }
-  }, [phoneNumber]);
+  }, [phoneNumber, activeDeviceId, activePhoneId]);
 
   useEffect(() => {
     if (!isFiveMEnv()) return;
     const receiveInstalledApps = (event: MessageEvent) => {
       if (event.data?.action !== "setInstalledApps") return;
       const data = event.data.payload || {};
+      if (data.deviceId && data.deviceId !== activeDeviceId) return;
+      if (data.phoneId && activePhoneId && data.phoneId !== activePhoneId) return;
       setState({
         installed: Array.from(new Set([
           ...CORE_APP_IDS,
@@ -106,7 +108,7 @@ export function InstallProvider({ children }: { children: ReactNode }) {
     };
     window.addEventListener("message", receiveInstalledApps);
     return () => window.removeEventListener("message", receiveInstalledApps);
-  }, [phoneNumber]);
+  }, [phoneNumber, activeDeviceId, activePhoneId]);
 
   // minden változás azonnal mentésre kerül (újraindítás után is megmarad)
   useEffect(() => {
@@ -117,9 +119,14 @@ export function InstallProvider({ children }: { children: ReactNode }) {
       /* storage nem elérhető */
     }
     if (isFiveMEnv()) {
-      fetchNui("saveInstalledApps", { phoneNumber, ...state });
+      fetchNui("saveInstalledApps", {
+        phoneNumber,
+        deviceId: activeDeviceId,
+        phoneId: activePhoneId,
+        ...state,
+      });
     }
-  }, [state, phoneNumber]);
+  }, [state, phoneNumber, activeDeviceId, activePhoneId]);
 
   useEffect(() => {
     const running = timers.current;

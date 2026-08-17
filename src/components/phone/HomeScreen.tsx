@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Mic,
   ScanLine,
@@ -23,7 +24,7 @@ import {
   Magnet,
   Lock,
 } from "lucide-react";
-import { motion, AnimatePresence } from "motion/react";
+import { motion, AnimatePresence, useAnimationControls } from "motion/react";
 import cityBg from "@/assets/city-bg.jpg";
 import logo from "@/assets/nexus-logo.png";
 import { AppIcon } from "./AppIcon";
@@ -84,12 +85,14 @@ export function HomeScreen({
   const phoneContainerRef = useRef<HTMLDivElement>(null);
   const phoneFrameRef = useRef<HTMLDivElement>(null);
   const [containerWidth, setContainerWidth] = useState(320);
+  const pageMotionControls = useAnimationControls();
 
   const {
     t,
     notifications,
     notify,
     wallpaper,
+    phoneScale,
     installedApps,
     dockApps,
     gridSlots,
@@ -131,7 +134,17 @@ export function HomeScreen({
   const slotRectsRef = useRef<{ index: number; cx: number; cy: number; rect: DOMRect }[]>([]);
 
   const refreshSlotRects = () => {
-    const slots = Array.from(document.querySelectorAll<HTMLElement>("[data-grid-index], [data-dock-index]"));
+    const phoneElement = phoneContainerRef.current;
+    if (!phoneElement) {
+      slotRectsRef.current = [];
+      return;
+    }
+
+    // Only measure slots belonging to this phone. Querying the whole document also
+    // picked up hidden/preview phone instances and produced incorrect drop targets.
+    const slots = Array.from(
+      phoneElement.querySelectorAll("[data-grid-index], [data-dock-index]")
+    ) as HTMLElement[];
     slotRectsRef.current = slots.map((s) => {
       const rect = s.getBoundingClientRect();
       const gridIdxAttr = s.getAttribute("data-grid-index");
@@ -143,7 +156,7 @@ export function HomeScreen({
         cy: rect.top + rect.height / 2,
         rect,
       };
-    });
+    }).filter((slot) => slot.rect.width > 0 && slot.rect.height > 0);
   };
 
   // Helper function to find the grid or dock slot closest to a pointer coordinate
@@ -151,29 +164,34 @@ export function HomeScreen({
     if (slotRectsRef.current.length === 0) {
       refreshSlotRects();
     }
-    let closestIdx: number | null = null;
-    let minDistance = Infinity;
+    let closestInsideIdx: number | null = null;
+    let closestNearbyIdx: number | null = null;
+    let minInsideDistance = Infinity;
+    let minNearbyDistance = Infinity;
 
     for (const slot of slotRectsRef.current) {
-      // Prioritize slots within bounding box (+ small padding)
+      // Pointer coordinates and DOMRects are both viewport coordinates, so this
+      // remains correct at every phone zoom level.
+      const padding = Math.max(3, Math.min(slot.rect.width, slot.rect.height) * 0.1);
       const isInside =
-        point.x >= slot.rect.left - 8 &&
-        point.x <= slot.rect.right + 8 &&
-        point.y >= slot.rect.top - 8 &&
-        point.y <= slot.rect.bottom + 8;
+        point.x >= slot.rect.left - padding &&
+        point.x <= slot.rect.right + padding &&
+        point.y >= slot.rect.top - padding &&
+        point.y <= slot.rect.bottom + padding;
 
       const dist = Math.hypot(point.x - slot.cx, point.y - slot.cy);
+      const nearbyRadius = Math.max(slot.rect.width, slot.rect.height) * 1.25;
 
-      if (isInside && dist < minDistance) {
-        minDistance = dist;
-        closestIdx = slot.index;
-      } else if (closestIdx === null && dist < 140 && dist < minDistance) {
-        minDistance = dist;
-        closestIdx = slot.index;
+      if (isInside && dist < minInsideDistance) {
+        minInsideDistance = dist;
+        closestInsideIdx = slot.index;
+      } else if (dist < nearbyRadius && dist < minNearbyDistance) {
+        minNearbyDistance = dist;
+        closestNearbyIdx = slot.index;
       }
     }
 
-    return closestIdx;
+    return closestInsideIdx ?? closestNearbyIdx;
   };
 
   // Handle press start on any grid item (App or Widget)
@@ -273,13 +291,15 @@ export function HomeScreen({
               targetIdx = Math.floor(closest / 2) * 2;
             }
             setDragOverIndex(targetIdx);
+          } else {
+            setDragOverIndex(null);
           }
 
           // Check edge dragging for auto page switching
           if (phoneContainerRef.current) {
             const rect = phoneContainerRef.current.getBoundingClientRect();
             const relX = currentPoint.x - rect.left;
-            const edgeThreshold = 45; // 45px from left or right edge of phone screen
+            const edgeThreshold = Math.max(22, rect.width * 0.12);
             const now = Date.now();
 
             if (relX < edgeThreshold && pageRef.current > 0) {
@@ -336,7 +356,10 @@ export function HomeScreen({
       if (isDraggingRef.current) {
         // User dragged: commit item movement / swap
         const finalPoint = { x: e.clientX, y: e.clientY };
-        const rawIdx = findClosestSlotIndex(finalPoint) ?? dragOverIndex;
+        // Re-measure immediately before the drop so a phone scale/page change
+        // cannot leave stale slot coordinates behind.
+        refreshSlotRects();
+        const rawIdx = findClosestSlotIndex(finalPoint);
         if (rawIdx !== null) {
           let targetIdx = rawIdx;
           if (pressState.item.type === "widget" && pressState.item.span === 4 && rawIdx < 9000) {
@@ -383,7 +406,7 @@ export function HomeScreen({
         edgeTimerRef.current = null;
       }
     };
-  }, [pressState, dragOverIndex, moveApp, onOpen, lockLayout, t, notify]);
+  }, [pressState, moveApp, onOpen, lockLayout, t, notify]);
 
   const { isInstalled } = useInstallStore();
   const badgeFor = (id: string) => getBadge(id);
@@ -412,6 +435,15 @@ export function HomeScreen({
   totalDotsRef.current = totalDots;
   const currentPageIndex = Math.min(page, totalDots - 1);
 
+  // A drag utan mindig kulon animacios parancsot adunk. Ez akkor is
+  // visszahuzza a lapot, ha a kuszob nem teljesult es a page state nem valtozik.
+  useEffect(() => {
+    void pageMotionControls.start({
+      x: -currentPageIndex * containerWidth,
+      transition: { type: "spring", stiffness: 320, damping: 32 },
+    });
+  }, [containerWidth, currentPageIndex, pageMotionControls]);
+
 
   const drawerApps = PHONE_APPS.filter(
     (app) =>
@@ -425,44 +457,8 @@ export function HomeScreen({
     setPopupMenu(null);
   };
 
-  let relativeDragPos: { x: number; y: number } | null = null;
-  let isMagneticSnapped = false;
-
-  if (dragPos && phoneContainerRef.current) {
-    const rect = phoneContainerRef.current.getBoundingClientRect();
-    const rawX = dragPos.x - rect.left;
-    const rawY = dragPos.y - rect.top;
-
-    if (dragOverIndex !== null) {
-      const targetSlotEl = document.querySelector<HTMLElement>(`[data-grid-index="${dragOverIndex}"]`);
-      if (targetSlotEl) {
-        const slotRect = targetSlotEl.getBoundingClientRect();
-        const slotCenterX = slotRect.left + slotRect.width / 2 - rect.left;
-        const slotCenterY = slotRect.top + slotRect.height / 2 - rect.top;
-
-        const dist = Math.hypot(rawX - slotCenterX, rawY - slotCenterY);
-        const snapRadius = 180;
-
-        if (dist < snapRadius) {
-          // Strong magnetic pull toward center of nearest grid cell
-          const pull = Math.min(1, Math.pow((snapRadius - dist) / snapRadius, 0.65));
-          relativeDragPos = {
-            x: rawX + (slotCenterX - rawX) * pull,
-            y: rawY + (slotCenterY - rawY) * pull,
-          };
-          if (pull > 0.3) {
-            isMagneticSnapped = true;
-          }
-        } else {
-          relativeDragPos = { x: rawX, y: rawY };
-        }
-      } else {
-        relativeDragPos = { x: rawX, y: rawY };
-      }
-    } else {
-      relativeDragPos = { x: rawX, y: rawY };
-    }
-  }
+  const isMagneticSnapped = dragOverIndex !== null;
+  const dragPreviewScale = Math.max(0.55, Math.min(1, phoneScale / 100));
 
   return (
     <div
@@ -623,22 +619,26 @@ export function HomeScreen({
       </AnimatePresence>
 
       {/* Floating Dragged Item Following Pointer */}
-      {activeDrag && relativeDragPos && (
+      {activeDrag && dragPos && typeof document !== "undefined" && createPortal(
         <div
           style={{
-            left: `${relativeDragPos.x}px`,
-            top: `${relativeDragPos.y}px`,
+            position: "fixed",
+            left: `${dragPos.x}px`,
+            top: `${dragPos.y}px`,
             width:
               activeDrag.item.type === "widget"
                 ? activeDrag.item.span === 4
                   ? `${Math.max(280, (containerWidth || 320) - 32)}px`
                   : `${Math.max(140, (containerWidth || 320) / 2 - 20)}px`
-                : undefined,
+                : "80px",
+            zIndex: 2147483646,
+            transform: `translate(-50%, -50%) scale(${dragPreviewScale})`,
+            transformOrigin: "center center",
           }}
-          className={`absolute z-50 pointer-events-none -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-1 transition-none will-change-transform min-w-[80px] ${
+          className={`pointer-events-none relative flex flex-col items-center gap-1 transition-none will-change-transform ${
             isMagneticSnapped
-              ? "scale-105 drop-shadow-[0_0_25px_rgba(251,191,36,0.85)]"
-              : "scale-110 rotate-1 drop-shadow-[0_20px_30px_rgba(0,0,0,0.65)]"
+              ? "drop-shadow-[0_0_25px_rgba(251,191,36,0.85)]"
+              : "drop-shadow-[0_20px_30px_rgba(0,0,0,0.65)]"
           }`}
         >
           {/* Magnetic Snap Badge */}
@@ -646,7 +646,7 @@ export function HomeScreen({
             <motion.div
               initial={{ scale: 0.6, opacity: 0, y: 5 }}
               animate={{ scale: 1, opacity: 1, y: 0 }}
-              className="mb-1 flex items-center gap-1.5 rounded-full bg-amber-400 px-2.5 py-0.5 text-[10px] font-extrabold text-black shadow-lg ring-2 ring-amber-300 backdrop-blur-md"
+              className="absolute bottom-[calc(100%+6px)] left-1/2 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full bg-amber-400 px-2.5 py-0.5 text-[10px] font-extrabold text-black shadow-lg ring-2 ring-amber-300 backdrop-blur-md"
             >
               <Magnet className="h-3 w-3 animate-pulse" />
               <span>{t("magneticAlignment") || "Magnetic Alignment"}</span>
@@ -684,7 +684,8 @@ export function HomeScreen({
               <WidgetRenderer widgetType={activeDrag.item.widgetType} />
             </div>
           )}
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Edge Page Flip Indicators during dragging near phone screen edges */}
@@ -717,10 +718,15 @@ export function HomeScreen({
               right: 0,
             }}
             dragElastic={0.15}
-            animate={{ x: -currentPageIndex * containerWidth }}
-            transition={{ type: "spring", stiffness: 320, damping: 32 }}
+            animate={pageMotionControls}
             onDragEnd={(_, info) => {
-              if (isEditing || activeDrag) return;
+              if (isEditing || activeDrag) {
+                void pageMotionControls.start({
+                  x: -currentPageIndex * containerWidth,
+                  transition: { type: "spring", stiffness: 360, damping: 34 },
+                });
+                return;
+              }
               const threshold = containerWidth * 0.15;
               const velocityThreshold = 180;
               let targetPageIndex = currentPageIndex;
@@ -736,6 +742,12 @@ export function HomeScreen({
               }
 
               setPage(targetPageIndex);
+              // Akkor is explicit visszapattanas kell, ha targetPageIndex
+              // megegyezik az aktualis oldallal es nincs React state-valtozas.
+              void pageMotionControls.start({
+                x: -targetPageIndex * containerWidth,
+                transition: { type: "spring", stiffness: 360, damping: 34 },
+              });
             }}
             className="flex h-full cursor-grab active:cursor-grabbing"
             style={{ width: `${totalDots * 100}%` }}

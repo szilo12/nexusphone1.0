@@ -127,7 +127,7 @@ type AppsContextType = {
 const AppsContext = createContext<AppsContextType | null>(null);
 
 export function AppsProvider({ children }: { children: ReactNode }) {
-  const { phoneNumber } = usePhoneCoreStore();
+  const { phoneNumber, activeDeviceId, activePhoneId } = usePhoneCoreStore();
   const [gridSlots, setGridSlots] = useState<(GridItem | null)[]>(createDefaultGridSlots);
   const [dockApps, setDockApps] = useState<(PhoneApp | null)[]>(() => [...DOCK_APPS]);
   const [badges, setBadgesState] = useState<Record<string, number>>({});
@@ -138,12 +138,14 @@ export function AppsProvider({ children }: { children: ReactNode }) {
     layoutReady.current = false;
     setGridSlots(createDefaultGridSlots());
     setDockApps([...DOCK_APPS]);
-    fetchNui("getAppLayout", { phoneNumber });
-  }, [phoneNumber]);
+    fetchNui("getAppLayout", { phoneNumber, deviceId: activeDeviceId, phoneId: activePhoneId });
+  }, [phoneNumber, activeDeviceId, activePhoneId]);
 
   // NUI Event Listeners
   useNuiEvent<any>("setAppLayout", (payload) => {
     if (!payload) return;
+    if (payload.deviceId && payload.deviceId !== activeDeviceId) return;
+    if (payload.phoneId && activePhoneId && payload.phoneId !== activePhoneId) return;
     if (Array.isArray(payload.gridSlots)) {
       const restored = payload.gridSlots.map((item: any) => {
         if (!item) return null;
@@ -187,6 +189,8 @@ export function AppsProvider({ children }: { children: ReactNode }) {
     if (!isFiveMEnv() || !layoutReady.current) return;
     const timer = window.setTimeout(() => {
       fetchNui("saveAppLayout", {
+        deviceId: activeDeviceId,
+        phoneId: activePhoneId,
         gridSlots: gridSlots.map((item) => item ? {
           id: item.id,
           type: item.type,
@@ -197,7 +201,7 @@ export function AppsProvider({ children }: { children: ReactNode }) {
       });
     }, 200);
     return () => window.clearTimeout(timer);
-  }, [gridSlots, dockApps, phoneNumber]);
+  }, [gridSlots, dockApps, phoneNumber, activeDeviceId, activePhoneId]);
 
   const apps = useMemo(
     () =>
@@ -425,4 +429,3 @@ export function useAppsStore() {
   if (!ctx) throw new Error("useAppsStore must be used inside <AppsProvider>");
   return ctx;
 }
-

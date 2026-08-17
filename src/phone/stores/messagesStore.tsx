@@ -96,6 +96,14 @@ export function MessagesProvider({ children }: { children: ReactNode }) {
   }, [notify]);
 
   // NUI Event Listeners
+  useNuiEvent("phone:deviceReady", () => {
+    if (isFiveMEnv()) setConversationsState([]);
+  });
+
+  useNuiEvent("phone:deviceClosed", () => {
+    if (isFiveMEnv()) setConversationsState([]);
+  });
+
   useNuiEvent<Conversation[]>("setConversations", (convs) => {
     if (Array.isArray(convs)) {
       setConversationsState(convs);

@@ -77,6 +77,7 @@ export function InstaSnapApp({ onBack }: { onBack: () => void }) {
     setGpsLocation,
     walletBalance,
     liveBankBalance,
+    bankProviderName,
     walletSummary,
   } = useInstaSnapStore();
 
@@ -161,7 +162,7 @@ export function InstaSnapApp({ onBack }: { onBack: () => void }) {
       });
       setTimeout(() => setGpsSuccessId(null), 3000);
     } else if (post.businessAction.phone) {
-      startCall(post.author.name, post.businessAction.phone);
+      startCall(post.businessAction.phone, post.author.name);
     } else {
       addNotification({
         id: `notif_ad_${Date.now()}`,
@@ -753,7 +754,7 @@ export function InstaSnapApp({ onBack }: { onBack: () => void }) {
                 <div>
                   <div className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-[.16em] text-pink-200/65"><WalletCards className="h-3.5 w-3.5" /> Live pénztárca</div>
                   <p className="mt-1 text-2xl font-black tracking-tight">${walletBalance.toLocaleString()}</p>
-                  <p className="mt-0.5 text-[9px] text-white/40">Bankszámla: ${liveBankBalance.toLocaleString()}</p>
+                  <p className="mt-0.5 text-[9px] text-white/40">{bankProviderName}: ${liveBankBalance.toLocaleString()}</p>
                 </div>
                 <span className="flex h-9 w-9 items-center justify-center rounded-2xl bg-gradient-to-br from-pink-500 to-violet-600 text-white shadow-lg shadow-pink-500/20"><ArrowUpRight className="h-4 w-4" /></span>
               </div>

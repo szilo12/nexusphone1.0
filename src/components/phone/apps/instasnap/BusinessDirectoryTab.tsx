@@ -65,7 +65,7 @@ export function BusinessDirectoryTab() {
 
   const handleCall = (b: InstaSnapUser) => {
     if (b.phone) {
-      startCall(b.name, b.phone);
+      startCall(b.phone, b.name);
     }
   };
 

@@ -10,6 +10,7 @@ import {
 } from "react";
 import { fetchNui, isFiveMEnv } from "@/lib/nui";
 import { useNotificationsStore } from "./notificationsStore";
+import { usePhoneCoreStore } from "./phoneCoreStore";
 
 export interface NexusAccount {
   id: string;
@@ -65,8 +66,10 @@ const STORAGE_KEY_SAVED = "nexus_phone_saved_accounts";
 
 export function AccountProvider({ children }: { children: ReactNode }) {
   const { addNotification } = useNotificationsStore();
+  const { activeDeviceId, activePhoneId } = usePhoneCoreStore();
 
   const [savedAccounts, setSavedAccounts] = useState<NexusAccount[]>(() => {
+    if (isFiveMEnv()) return DEFAULT_ACCOUNTS;
     try {
       const stored = localStorage.getItem(STORAGE_KEY_SAVED);
       if (stored) {
@@ -78,6 +81,7 @@ export function AccountProvider({ children }: { children: ReactNode }) {
   });
 
   const [activeAccount, setActiveAccount] = useState<NexusAccount | null>(() => {
+    if (isFiveMEnv()) return null;
     try {
       const stored = localStorage.getItem(STORAGE_KEY_ACTIVE);
       if (stored) {
@@ -93,6 +97,7 @@ export function AccountProvider({ children }: { children: ReactNode }) {
 
   // Sync to LocalStorage
   useEffect(() => {
+    if (isFiveMEnv()) return;
     if (activeAccount) {
       localStorage.setItem(STORAGE_KEY_ACTIVE, JSON.stringify(activeAccount));
     } else {
@@ -101,16 +106,25 @@ export function AccountProvider({ children }: { children: ReactNode }) {
   }, [activeAccount]);
 
   useEffect(() => {
+    if (isFiveMEnv()) return;
     localStorage.setItem(STORAGE_KEY_SAVED, JSON.stringify(savedAccounts));
   }, [savedAccounts]);
 
-  // Sync with FiveM server on mount
+  // Every physical FiveM phone has its own account session. Clear the previous
+  // device immediately, then hydrate only the currently selected inventory item.
   useEffect(() => {
     if (!isFiveMEnv()) return;
+    setSavedAccounts([]);
+    setActiveAccount(null);
+    setIsAuthModalOpen(false);
+    if (!activeDeviceId) return;
+    let cancelled = false;
 
-    fetchNui("auth_getAccounts", {}).then((res: any) => {
+    fetchNui("auth_getAccounts", { deviceId: activeDeviceId, phoneId: activePhoneId }).then((res: any) => {
+      if (cancelled) return;
       if (res && Array.isArray(res.accounts)) {
         setSavedAccounts(res.accounts);
+        setActiveAccount(null);
         if (res.activeAccountId) {
           const matched = res.accounts.find((a: NexusAccount) => a.id === res.activeAccountId);
           if (matched) setActiveAccount(matched);
@@ -120,7 +134,10 @@ export function AccountProvider({ children }: { children: ReactNode }) {
 
     const handleServerAuthEvent = (event: MessageEvent) => {
       if (event.data?.action === "syncNexusAccount") {
-        const account = event.data.payload;
+        const payload = event.data.payload || {};
+        if (payload.deviceId && payload.deviceId !== activeDeviceId) return;
+        if (payload.phoneId && activePhoneId && payload.phoneId !== activePhoneId) return;
+        const account = payload.account || payload;
         if (account) {
           setActiveAccount(account);
           setSavedAccounts((prev) => {
@@ -132,8 +149,11 @@ export function AccountProvider({ children }: { children: ReactNode }) {
     };
 
     window.addEventListener("message", handleServerAuthEvent);
-    return () => window.removeEventListener("message", handleServerAuthEvent);
-  }, []);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("message", handleServerAuthEvent);
+    };
+  }, [activeDeviceId, activePhoneId]);
 
   const openAuthModal = useCallback((contextReason: string = "nexus") => {
     setAuthModalContext(contextReason);
@@ -199,6 +219,8 @@ export function AccountProvider({ children }: { children: ReactNode }) {
           await fetchNui("auth_register", {
             account: newAcc,
             password: params.password,
+            deviceId: activeDeviceId,
+            phoneId: activePhoneId,
           });
         } catch (e) {
           console.warn("[nexus-phone] FiveM register error", e);
@@ -207,7 +229,7 @@ export function AccountProvider({ children }: { children: ReactNode }) {
 
       return { success: true, account: newAcc };
     },
-    [savedAccounts, addNotification]
+    [savedAccounts, addNotification, activeDeviceId, activePhoneId]
   );
 
   // Login to an existing account with username or email
@@ -240,7 +262,13 @@ export function AccountProvider({ children }: { children: ReactNode }) {
         setIsAuthModalOpen(false);
 
         if (isFiveMEnv()) {
-          fetchNui("auth_login", { identifier, password, account: newAcc });
+          fetchNui("auth_login", {
+            identifier,
+            password,
+            account: newAcc,
+            deviceId: activeDeviceId,
+            phoneId: activePhoneId,
+          });
         }
 
         return { success: true, account: newAcc };
@@ -260,12 +288,18 @@ export function AccountProvider({ children }: { children: ReactNode }) {
       });
 
       if (isFiveMEnv()) {
-        fetchNui("auth_login", { identifier, password, account: updated });
+        fetchNui("auth_login", {
+          identifier,
+          password,
+          account: updated,
+          deviceId: activeDeviceId,
+          phoneId: activePhoneId,
+        });
       }
 
       return { success: true, account: updated };
     },
-    [savedAccounts, addNotification]
+    [savedAccounts, addNotification, activeDeviceId, activePhoneId]
   );
 
   // Quick 1-tap selection from Google-style Account Picker
@@ -287,11 +321,15 @@ export function AccountProvider({ children }: { children: ReactNode }) {
         });
 
         if (isFiveMEnv()) {
-          fetchNui("auth_switchAccount", { accountId: updated.id });
+          fetchNui("auth_switchAccount", {
+            accountId: updated.id,
+            deviceId: activeDeviceId,
+            phoneId: activePhoneId,
+          });
         }
       }
     },
-    [savedAccounts, addNotification]
+    [savedAccounts, addNotification, activeDeviceId, activePhoneId]
   );
 
   // Logout from current account
@@ -306,9 +344,9 @@ export function AccountProvider({ children }: { children: ReactNode }) {
     });
 
     if (isFiveMEnv()) {
-      fetchNui("auth_logout", {});
+      fetchNui("auth_logout", { deviceId: activeDeviceId, phoneId: activePhoneId });
     }
-  }, [addNotification]);
+  }, [addNotification, activeDeviceId, activePhoneId]);
 
   // Update profile
   const updateProfile = useCallback(
@@ -319,10 +357,14 @@ export function AccountProvider({ children }: { children: ReactNode }) {
       setSavedAccounts((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
 
       if (isFiveMEnv()) {
-        fetchNui("auth_updateProfile", { account: updated });
+        fetchNui("auth_updateProfile", {
+          account: updated,
+          deviceId: activeDeviceId,
+          phoneId: activePhoneId,
+        });
       }
     },
-    [activeAccount]
+    [activeAccount, activeDeviceId, activePhoneId]
   );
 
   // Remove saved account from device
@@ -333,8 +375,15 @@ export function AccountProvider({ children }: { children: ReactNode }) {
         const remaining = savedAccounts.filter((a) => a.id !== accountId);
         setActiveAccount(remaining[0] || null);
       }
+      if (isFiveMEnv()) {
+        fetchNui("auth_removeAccount", {
+          accountId,
+          deviceId: activeDeviceId,
+          phoneId: activePhoneId,
+        });
+      }
     },
-    [activeAccount, savedAccounts]
+    [activeAccount, savedAccounts, activeDeviceId, activePhoneId]
   );
 
   return (

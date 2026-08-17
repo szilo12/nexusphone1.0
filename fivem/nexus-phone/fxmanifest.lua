@@ -26,7 +26,9 @@ client_scripts {
     'client/gallery.lua',
     'client/nui.lua',
     'client.lua',
-    'client/instasnap.lua'
+    'client/calls.lua',
+    'client/instasnap.lua',
+    'client/banking.lua'
 }
 
 server_scripts {
@@ -41,7 +43,8 @@ server_scripts {
     'server/gallery.lua',
     'server/camera.lua',
     'server.lua',
-    'server/instasnap.lua'
+    'server/instasnap.lua',
+    'server/banking.lua'
 }
 
 files {

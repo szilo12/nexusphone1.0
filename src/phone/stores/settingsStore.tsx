@@ -167,6 +167,10 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   // Per-app notifications
   const [appNotifications, setAppNotificationsState] = useState<Record<string, boolean>>({});
   const [serverSettingsReady, setServerSettingsReady] = useState(false);
+  const [serverDeviceContext, setServerDeviceContext] = useState<{
+    deviceId: string | null;
+    phoneId: string | null;
+  }>({ deviceId: null, phoneId: null });
 
   useEffect(() => {
     const f = localStorage.getItem("nexus-phone-frame");
@@ -315,6 +319,19 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // NUI Event Listeners
+  useNuiEvent<{ deviceId?: string; phoneId?: string }>("phone:deviceReady", (payload) => {
+    setServerSettingsReady(false);
+    setServerDeviceContext({
+      deviceId: typeof payload?.deviceId === "string" ? payload.deviceId : null,
+      phoneId: typeof payload?.phoneId === "string" ? payload.phoneId : null,
+    });
+  });
+
+  useNuiEvent("phone:deviceClosed", () => {
+    setServerSettingsReady(false);
+    setServerDeviceContext({ deviceId: null, phoneId: null });
+  });
+
   useNuiEvent<Record<string, any>>("hydrateSettings", (s) => {
     if (s) applySettings(s);
   });
@@ -341,6 +358,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     if (!isFiveMEnv() || !serverSettingsReady) return;
     const timer = window.setTimeout(() => {
       fetchNui("saveSettings", {
+        deviceId: serverDeviceContext.deviceId,
+        phoneId: serverDeviceContext.phoneId,
         settings: {
           locale, frameId, dark, airplaneMode, dndMode, soundMode, brightness,
           nexusShare, notificationPrivacy, wallpaper, lockWallpaper, ringtone,
@@ -354,7 +373,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       });
     }, 200);
     return () => window.clearTimeout(timer);
-  }, [serverSettingsReady, locale, frameId, dark, airplaneMode, dndMode, soundMode, brightness, nexusShare, notificationPrivacy, wallpaper, lockWallpaper, ringtone, notificationTone, ringtoneVolume, notificationVolume, phoneScale, pinCode, streamerMode, lockLayout, openKeybind, wifiEnabled, connectedWifiId, bluetoothEnabled, connectedBluetoothId, mobileDataEnabled, hotspotEnabled, vibrationEnabled, textSize, alwaysOnDisplay, autoLockTimeout, accentColor, homeIconStyle, biometricsEnabled, batterySaver, appNotifications]);
+  }, [serverSettingsReady, serverDeviceContext, locale, frameId, dark, airplaneMode, dndMode, soundMode, brightness, nexusShare, notificationPrivacy, wallpaper, lockWallpaper, ringtone, notificationTone, ringtoneVolume, notificationVolume, phoneScale, pinCode, streamerMode, lockLayout, openKeybind, wifiEnabled, connectedWifiId, bluetoothEnabled, connectedBluetoothId, mobileDataEnabled, hotspotEnabled, vibrationEnabled, textSize, alwaysOnDisplay, autoLockTimeout, accentColor, homeIconStyle, biometricsEnabled, batterySaver, appNotifications]);
 
   const setLocale = useCallback((l: Locale) => {
     setLocaleState(l);

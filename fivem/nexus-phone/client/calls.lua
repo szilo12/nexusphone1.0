@@ -1,0 +1,278 @@
+local callActive = false
+local callAnswered = false
+local callId = nil
+local voiceProvider = 'native'
+local ringtoneSoundId = nil
+local muted = false
+local speaker = false
+local activeDeviceId = nil
+local activePhoneId = nil
+
+local function callsConfig()
+    return Config.Calls or {}
+end
+
+local function stopRingtone()
+    if ringtoneSoundId then
+        StopSound(ringtoneSoundId)
+        ReleaseSoundId(ringtoneSoundId)
+        ringtoneSoundId = nil
+    end
+end
+
+local function startRingtone(incoming)
+    stopRingtone()
+    ringtoneSoundId = GetSoundId()
+    PlaySoundFrontend(
+        ringtoneSoundId,
+        incoming and 'Remote_Ring' or 'Dial_and_Remote_Ring',
+        'Phone_SoundSet_Default',
+        true
+    )
+end
+
+local function setCallVolume(isSpeaker)
+    local cfg = callsConfig()
+    if GetResourceState('pma-voice') == 'started' then
+        pcall(function()
+            exports['pma-voice']:setCallVolume(
+                isSpeaker and (cfg.SpeakerCallVolume or 100) or (cfg.DefaultCallVolume or 60)
+            )
+        end)
+    end
+end
+
+local function resetCallAudio()
+    stopRingtone()
+    muted = false
+    speaker = false
+    NetworkSetVoiceActive(true)
+    setCallVolume(false)
+end
+
+local function currentDeviceContext()
+    if NexusPhoneGetActiveDeviceContext then
+        return NexusPhoneGetActiveDeviceContext()
+    end
+    if not activeDeviceId then return nil end
+    return { deviceId = activeDeviceId, phoneId = activePhoneId }
+end
+
+local function matchesActiveDevice(payload)
+    payload = type(payload) == 'table' and payload or {}
+    local active = currentDeviceContext()
+    if not active then return false end
+    if payload.deviceId and tostring(payload.deviceId) ~= tostring(active.deviceId) then return false end
+    if payload.phoneId and tostring(payload.phoneId) ~= tostring(active.phoneId) then return false end
+    return true
+end
+
+AddEventHandler('nexus-phone:client:deviceContextChanged', function(context)
+    context = type(context) == 'table' and context or nil
+    activeDeviceId = context and context.deviceId or nil
+    activePhoneId = context and (context.phoneId or context.deviceId) or nil
+    callActive = false
+    callAnswered = false
+    callId = nil
+    resetCallAudio()
+end)
+
+local function setLegacyVoiceChannel(payload)
+    payload = type(payload) == 'table' and payload or {}
+    local provider = payload.provider or voiceProvider or 'native'
+    local channel = tonumber(payload.channel) or 0
+    local active = payload.active == true and channel > 0
+
+    if provider == 'mumble-voip' and GetResourceState('mumble-voip') == 'started' then
+        pcall(function() exports['mumble-voip']:SetCallChannel(active and channel or 0) end)
+    elseif (provider == 'tokovoip_script' or provider == 'toko-voip') and GetResourceState(provider) == 'started' then
+        if active then
+            local ok = pcall(function() exports[provider]:addPlayerToCall(channel) end)
+            if not ok then pcall(function() exports[provider]:SetCallChannel(channel) end) end
+        else
+            local ok = pcall(function() exports[provider]:removePlayerFromCall() end)
+            if not ok then pcall(function() exports[provider]:SetCallChannel(0) end) end
+        end
+    end
+end
+
+RegisterNetEvent('nexus-phone:callVoice', function(payload)
+    if payload and payload.active == true and not matchesActiveDevice(payload) then return end
+    if payload and payload.callId and callId and tostring(payload.callId) ~= tostring(callId) then return end
+    voiceProvider = (payload and payload.provider) or voiceProvider
+    setLegacyVoiceChannel(payload)
+end)
+
+RegisterNetEvent('nexus-phone:callStatus', function(payload)
+    payload = type(payload) == 'table' and payload or {}
+    if not matchesActiveDevice(payload) then return end
+    callActive = payload.status ~= 'failed' and payload.status ~= 'ended'
+    callAnswered = payload.status == 'active'
+    callId = payload.callId or callId
+    voiceProvider = payload.voiceProvider or voiceProvider
+
+    if payload.status == 'ringing' then
+        startRingtone(false)
+    elseif payload.status == 'failed' or payload.status == 'ended' then
+        resetCallAudio()
+    end
+
+    SendNUIMessage({ action = 'callStatus', payload = payload })
+end)
+
+RegisterNetEvent('nexus-phone:receiveCall', function(payload)
+    payload = type(payload) == 'table' and payload or {}
+    if not matchesActiveDevice(payload) then return end
+    callActive = true
+    callAnswered = false
+    callId = payload.callId
+    voiceProvider = payload.voiceProvider or voiceProvider
+    if payload.silent ~= true then startRingtone(true) else stopRingtone() end
+    SendNUIMessage({ action = 'receiveCall', payload = payload })
+end)
+
+RegisterNetEvent('nexus-phone:callAnswered', function(payload)
+    payload = type(payload) == 'table' and payload or {}
+    if not matchesActiveDevice(payload) then return end
+    callActive = true
+    callAnswered = true
+    callId = payload.callId or callId
+    voiceProvider = payload.voiceProvider or voiceProvider
+    stopRingtone()
+    SendNUIMessage({ action = 'callAnswered', payload = payload })
+end)
+
+RegisterNetEvent('nexus-phone:endCall', function(payload)
+    payload = type(payload) == 'table' and payload or {}
+    if payload.callId and callId and tostring(payload.callId) ~= tostring(callId) then return end
+    if not matchesActiveDevice(payload) and not (payload.callId and callId and tostring(payload.callId) == tostring(callId)) then return end
+    callActive = false
+    callAnswered = false
+    callId = nil
+    resetCallAudio()
+    SendNUIMessage({ action = 'endCall', payload = payload })
+end)
+
+RegisterNetEvent('nexus-phone:missedCall', function(payload)
+    payload = type(payload) == 'table' and payload or {}
+    if not matchesActiveDevice(payload) then return end
+    SendNUIMessage({ action = 'missedCall', payload = payload or {} })
+end)
+
+RegisterNUICallback('startCall', function(data, cb)
+    local number = data and data.number
+    if type(number) ~= 'string' and type(number) ~= 'number' then
+        cb({ ok = false, error = 'invalid_number' })
+        return
+    end
+
+    local context = currentDeviceContext()
+    if not context then
+        cb({ ok = false, error = 'no_active_phone' })
+        return
+    end
+    if data and data.deviceId and tostring(data.deviceId) ~= tostring(context.deviceId) then
+        cb({ ok = false, error = 'stale_phone_session' })
+        return
+    end
+
+    TriggerServerEvent('nexus-phone:calls:start', {
+        number = tostring(number),
+        name = data and data.name or nil,
+        deviceId = context.deviceId,
+        phoneId = context.phoneId,
+    })
+    cb({ ok = true, pending = true })
+end)
+
+RegisterNUICallback('answerCall', function(data, cb)
+    if not callActive then
+        cb({ ok = false, error = 'no_active_call' })
+        return
+    end
+    local context = currentDeviceContext()
+    TriggerServerEvent('nexus-phone:calls:answer', {
+        callId = (data and data.callId) or callId,
+        deviceId = context and context.deviceId or nil,
+        phoneId = context and context.phoneId or nil,
+    })
+    cb({ ok = true, pending = true })
+end)
+
+RegisterNUICallback('endCall', function(data, cb)
+    local context = currentDeviceContext()
+    if callActive then TriggerServerEvent('nexus-phone:calls:end', {
+        callId = (data and data.callId) or callId,
+        deviceId = context and context.deviceId or nil,
+        phoneId = context and context.phoneId or nil,
+    }) end
+    cb({ ok = true })
+end)
+
+RegisterNUICallback('phone:callNumber', function(data, cb)
+    local number = data and (data.number or data.phoneNumber)
+    if not number then
+        cb({ ok = false, error = 'invalid_number' })
+        return
+    end
+    local context = currentDeviceContext()
+    if not context then
+        cb({ ok = false, error = 'no_active_phone' })
+        return
+    end
+    TriggerServerEvent('nexus-phone:calls:start', {
+        number = tostring(number), name = data.name,
+        deviceId = context.deviceId, phoneId = context.phoneId,
+    })
+    cb({ ok = true, pending = true })
+end)
+
+RegisterNUICallback('callAudioSettings', function(data, cb)
+    speaker = data and data.speaker == true
+    muted = data and data.muted == true
+    setCallVolume(speaker)
+
+    -- Csak az aktiv hivas idejere tiltjuk a mikrofont, es minden kilepesnel visszaallitjuk.
+    if callActive then NetworkSetVoiceActive(not muted) end
+
+    if voiceProvider == 'saltychat' and GetResourceState('saltychat') == 'started' then
+        local context = currentDeviceContext()
+        TriggerServerEvent('nexus-phone:calls:speaker', {
+            enabled = speaker,
+            callId = callId,
+            deviceId = context and context.deviceId or nil,
+            phoneId = context and context.phoneId or nil,
+        })
+    end
+
+    cb({ ok = true, speaker = speaker, muted = muted })
+end)
+
+RegisterNetEvent('nexus-phone:client:callNumber', function(number, name)
+    local context = currentDeviceContext()
+    if number and context then TriggerServerEvent('nexus-phone:calls:start', {
+        number = tostring(number), name = name,
+        deviceId = context.deviceId, phoneId = context.phoneId,
+    }) end
+end)
+
+exports('CallNumber', function(number, name)
+    if not number then return false end
+    local context = currentDeviceContext()
+    if not context then return false end
+    TriggerServerEvent('nexus-phone:calls:start', {
+        number = tostring(number), name = name,
+        deviceId = context.deviceId, phoneId = context.phoneId,
+    })
+    return true
+end)
+
+exports('IsInCall', function()
+    return callActive, callAnswered, callId
+end)
+
+AddEventHandler('onResourceStop', function(resourceName)
+    if resourceName ~= GetCurrentResourceName() then return end
+    if callActive then TriggerServerEvent('nexus-phone:calls:end', callId) end
+    resetCallAudio()
+end)

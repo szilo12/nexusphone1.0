@@ -61,7 +61,7 @@ type SetupContextType = PhoneSetupState & {
 const SetupContext = createContext<SetupContextType | null>(null);
 
 export function SetupProvider({ children }: { children: ReactNode }) {
-  const { phoneNumber } = usePhoneCoreStore();
+  const { phoneNumber, activeDeviceId, activePhoneId } = usePhoneCoreStore();
   const [state, setState] = useState<PhoneSetupState>(DEFAULT_STATE);
   const [loading, setLoading] = useState(true);
   const hydrated = useRef<string | null>(null);
@@ -74,8 +74,15 @@ export function SetupProvider({ children }: { children: ReactNode }) {
 
     if (isFiveMEnv()) {
       // a szerver a forrás: ha ott már van adat, nem kell újra beállítani
-      fetchNui<PhoneSetupState>("getSetupState", { phoneNumber }).then((data) => {
+      const requestDeviceId = activeDeviceId;
+      fetchNui<PhoneSetupState & { deviceId?: string; phoneId?: string }>("getSetupState", {
+        phoneNumber,
+        deviceId: requestDeviceId,
+        phoneId: activePhoneId,
+      }).then((data) => {
         if (!data) return;
+        if (data.deviceId && data.deviceId !== requestDeviceId) return;
+        if (data.phoneId && data.phoneId !== activePhoneId) return;
         setState({
           completed: Boolean(data.completed),
           owner: data.owner ?? "",
@@ -84,7 +91,7 @@ export function SetupProvider({ children }: { children: ReactNode }) {
         });
       });
     }
-  }, [phoneNumber]);
+  }, [phoneNumber, activeDeviceId, activePhoneId]);
 
   useEffect(() => {
     if (hydrated.current !== phoneNumber) return;
@@ -105,30 +112,45 @@ export function SetupProvider({ children }: { children: ReactNode }) {
       };
       setState(next);
       if (isFiveMEnv()) {
-        fetchNui("saveSetupState", { phoneNumber, ...next });
+        fetchNui("saveSetupState", {
+          phoneNumber,
+          deviceId: activeDeviceId,
+          phoneId: activePhoneId,
+          ...next,
+        });
       }
     },
-    [phoneNumber],
+    [phoneNumber, activeDeviceId, activePhoneId],
   );
 
   const setPin = useCallback(
     (pin: string) => {
       setState((prev) => {
         const next = { ...prev, pin };
-        if (isFiveMEnv()) fetchNui("saveSetupState", { phoneNumber, ...next });
+        if (isFiveMEnv()) fetchNui("saveSetupState", {
+          phoneNumber,
+          deviceId: activeDeviceId,
+          phoneId: activePhoneId,
+          ...next,
+        });
         return next;
       });
     },
-    [phoneNumber],
+    [phoneNumber, activeDeviceId, activePhoneId],
   );
 
   const resetSetup = useCallback(() => {
     const next = DEFAULT_STATE();
     setState(next);
     if (isFiveMEnv()) {
-      fetchNui("saveSetupState", { phoneNumber, ...next });
+      fetchNui("saveSetupState", {
+        phoneNumber,
+        deviceId: activeDeviceId,
+        phoneId: activePhoneId,
+        ...next,
+      });
     }
-  }, [phoneNumber]);
+  }, [phoneNumber, activeDeviceId, activePhoneId]);
 
   return (
     <SetupContext.Provider

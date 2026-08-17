@@ -9,6 +9,8 @@ export type UnlockIntent = {
 };
 
 type PhoneCoreContextType = {
+  activeDeviceId: string | null;
+  activePhoneId: string | null;
   locked: boolean;
   lock: () => void;
   unlock: (pin?: string) => boolean;
@@ -36,6 +38,8 @@ type PhoneCoreContextType = {
 const PhoneCoreContext = createContext<PhoneCoreContextType | null>(null);
 
 export function PhoneCoreProvider({ children }: { children: ReactNode }) {
+  const [activeDeviceId, setActiveDeviceId] = useState<string | null>(null);
+  const [activePhoneId, setActivePhoneId] = useState<string | null>(null);
   const [locked, setLocked] = useState(PHONE_CONFIG.lockOnOpen);
   const [currentApp, setCurrentApp] = useState<string | null>(null);
   const [appPayload, setAppPayload] = useState<any>(null);
@@ -103,7 +107,32 @@ export function PhoneCoreProvider({ children }: { children: ReactNode }) {
     setPhoneNumberState(num);
   }, []);
 
+  const resetDeviceUi = useCallback(() => {
+    setLocked(PHONE_CONFIG.lockOnOpen);
+    setCurrentApp(null);
+    setAppPayload(null);
+    setRecentApps([]);
+    setRecentPayloads({});
+    setPendingUnlockIntent(null);
+    setActiveConversationId(null);
+  }, []);
+
   // NUI Event Listeners
+  useNuiEvent<{ deviceId?: string; phoneId?: string; phoneNumber?: string }>("phone:deviceReady", (data) => {
+    setActiveDeviceId(typeof data?.deviceId === "string" ? data.deviceId : null);
+    setActivePhoneId(typeof data?.phoneId === "string" ? data.phoneId : null);
+    if (typeof data?.phoneNumber === "string") setPhoneNumberState(data.phoneNumber);
+    // A physical phone is a separate UI session. No open app, recent payload,
+    // unlock intent or conversation may leak from the previously selected item.
+    resetDeviceUi();
+  });
+
+  useNuiEvent("phone:deviceClosed", () => {
+    setActiveDeviceId(null);
+    setActivePhoneId(null);
+    resetDeviceUi();
+  });
+
   useNuiEvent<void>("lock", () => {
     lock();
   });
@@ -141,6 +170,8 @@ export function PhoneCoreProvider({ children }: { children: ReactNode }) {
   return (
     <PhoneCoreContext.Provider
       value={{
+        activeDeviceId,
+        activePhoneId,
         locked,
         lock,
         unlock,
@@ -171,4 +202,3 @@ export function usePhoneCoreStore() {
   if (!ctx) throw new Error("usePhoneCoreStore must be used inside <PhoneCoreProvider>");
   return ctx;
 }
-

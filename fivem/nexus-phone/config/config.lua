@@ -15,6 +15,34 @@ Config.Database = {
     Driver = 'oxmysql'
 }
 
+--- Banki integracio
+--- Provider: 'auto', 'pefcl', 'qbox', 'qbcore', 'esx' vagy 'custom'.
+--- Az auto mod felismeri a kulso banki UI-t, de a szemelyes bankszamlat mindig
+--- annak hiteles framework/PEFCL egyenlegebol terheli.
+Config.Banking = {
+    Provider = 'auto',
+    Debug = false,
+    RecordTransactions = true,
+    MaxTransfer = 10000000,
+    MaxCashOperation = 1000000,
+    RequestCooldown = 350,
+    NexusResource = 'banking', -- Nexus Premier Banking resource mappaneve
+    PopularResources = {
+        'banking', 'Renewed-Banking', 'qb-banking', 'okokBankingV2',
+        'okokBanking', 'fd_banking', 'tgg-banking', 'wasabi_banking',
+        'ps-banking', 'pefcl'
+    },
+    -- Egyedi bankhoz opcionális, szabványos export adapter:
+    -- GetBalance(source), RemoveMoney(source, amount, reason), AddMoney(source, amount, reason)
+    Custom = {
+        Enabled = false,
+        Resource = '',
+        GetBalance = 'GetBalance',
+        RemoveMoney = 'RemoveMoney',
+        AddMoney = 'AddMoney',
+    }
+}
+
 --- Biztonsági és Anti-Spam korlátok
 Config.Security = {
     PhotoCooldown = 1500, -- milliszekundum játékosonkénti fotókészítés között (szerveroldali ellenőrzés)
@@ -26,6 +54,18 @@ Config.Security = {
 Config.DefaultFrame = 'samsung-s25'
 Config.AllowFrameChange = true
 Config.OpenKey = 'F1'
+
+--- Zart telefonos reszleges elonezet.
+--- A teljes telefon nem nyilik ki: csak a felso resze csuszik fel az
+--- ertesitessel vagy a bejovo hivas fogadas/elutasitas gombjaival.
+Config.HiddenPeek = {
+    Enabled = true,
+    ShowNotifications = true,
+    NotificationDuration = 3000, -- ms
+    ShowIncomingCalls = true,
+    IncomingCallDuration = 0,    -- ms; 0 = a hivas vegeig lathato
+    AllowCallActions = true,
+}
 
 --- Inventory integráció
 Config.RequireItem = true
@@ -65,6 +105,31 @@ Config.Music = {
     maxSpeakerDistance = 15.0,
     defaultVolume = 75,
     useXSound = true,
+}
+
+--- Hivasrendszer es VOIP integracio.
+--- VoiceProvider: 'auto', 'pma-voice', 'mumble-voip', 'saltychat',
+--- 'tokovoip_script', 'native' vagy 'custom'. Auto modban az elso futot valasztja.
+Config.Calls = {
+    Enabled = true,
+    VoiceProvider = 'auto',
+    RingTimeout = 30000,
+    HistoryLimit = 100,
+    AutoOpenIncoming = true,
+    DefaultCallVolume = 60,
+    SpeakerCallVolume = 100,
+    Debug = false,
+    VoiceResources = {
+        'pma-voice', 'mumble-voip', 'saltychat', 'tokovoip_script', 'toko-voip'
+    },
+    -- Ismeretlen/egyedi VOIP resource-hoz szerver exporttal lehet csatlakozni.
+    -- A Join/Leave export parameterei: (playerSource, callChannel, callId, peerSource)
+    Custom = {
+        Resource = '',
+        JoinServerExport = '',
+        LeaveServerExport = '',
+        SpeakerServerExport = '',
+    }
 }
 
 --- InstaSnap tesztkornyezet

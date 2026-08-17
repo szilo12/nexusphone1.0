@@ -4,6 +4,7 @@ import { useNuiEvent } from "@/hooks/useNuiEvent";
 import { useNotificationsStore } from "./notificationsStore";
 import { useBankStore } from "./bankStore";
 import { useAccountStore } from "./accountStore";
+import { usePhoneCoreStore } from "./phoneCoreStore";
 
 export type BusinessCategory =
   | "restaurant"
@@ -568,6 +569,7 @@ interface InstaSnapContextType {
   hashtags: string[];
   walletBalance: number;
   liveBankBalance: number;
+  bankProviderName: string;
   walletTransactions: LiveWalletTransaction[];
   walletSummary: LiveWalletSummary;
   verifiedBusinesses: InstaSnapUser[];
@@ -682,12 +684,14 @@ export function InstaSnapProvider({ children }: { children: ReactNode }) {
   const [activeLiveId, setActiveLiveId] = useState<string | null>(null);
   const [walletBalance, setWalletBalance] = useState(0);
   const [liveBankBalance, setLiveBankBalance] = useState(0);
+  const [bankProviderName, setBankProviderName] = useState("Bankszámla");
   const [walletTransactions, setWalletTransactions] = useState<LiveWalletTransaction[]>([]);
   const [walletSummary, setWalletSummary] = useState<LiveWalletSummary>({ totalSent: 0, totalReceived: 0, totalToppedUp: 0 });
 
   const { addNotification } = useNotificationsStore();
   const { bankAccount, transferMoney } = useBankStore();
   const { activeAccount } = useAccountStore();
+  const { activeDeviceId, activePhoneId } = usePhoneCoreStore();
 
   useEffect(() => {
     if (!fiveM) setLiveBankBalance(bankAccount);
@@ -713,10 +717,17 @@ export function InstaSnapProvider({ children }: { children: ReactNode }) {
     }
   }, [activeAccount]);
 
-  const requestFeed = useCallback((profile: InstaSnapUser = currentUser) => {
+  const requestFeed = useCallback((
+    profile: InstaSnapUser = currentUser,
+    context?: { deviceId?: string | null; phoneId?: string | null },
+  ) => {
     if (!fiveM) return;
-    void fetchNui("instasnap_getPosts", { profile });
-  }, [currentUser, fiveM]);
+    void fetchNui("instasnap_getPosts", {
+      profile,
+      deviceId: context?.deviceId ?? activeDeviceId,
+      phoneId: context?.phoneId ?? activePhoneId,
+    });
+  }, [activeDeviceId, activePhoneId, currentUser, fiveM]);
 
   useEffect(() => {
     if (!fiveM || !activeAccount) return;
@@ -745,9 +756,14 @@ export function InstaSnapProvider({ children }: { children: ReactNode }) {
     currentUser?: InstaSnapUser;
     walletBalance?: number;
     bankBalance?: number;
+    bankProvider?: string;
     walletTransactions?: LiveWalletTransaction[];
     walletSummary?: LiveWalletSummary;
+    deviceId?: string;
+    phoneId?: string;
   }>("instasnap:feed", (payload) => {
+    if (payload?.deviceId && payload.deviceId !== activeDeviceId) return;
+    if (payload?.phoneId && payload.phoneId !== activePhoneId) return;
     setPosts(Array.isArray(payload?.posts) ? payload.posts : []);
     setStories(Array.isArray(payload?.stories) ? payload.stories.map((story) => ({
       ...story,
@@ -758,6 +774,7 @@ export function InstaSnapProvider({ children }: { children: ReactNode }) {
     setLives(Array.isArray(payload?.lives) ? payload.lives : []);
     setWalletBalance(Math.max(0, Number(payload?.walletBalance || 0)));
     setLiveBankBalance(Math.max(0, Number(payload?.bankBalance || 0)));
+    if (payload?.bankProvider) setBankProviderName(payload.bankProvider);
     setWalletTransactions(Array.isArray(payload?.walletTransactions) ? payload.walletTransactions : []);
     setWalletSummary({
       totalSent: Math.max(0, Number(payload?.walletSummary?.totalSent || 0)),
@@ -770,13 +787,39 @@ export function InstaSnapProvider({ children }: { children: ReactNode }) {
   });
 
   useNuiEvent("instasnap:changed", () => requestFeed());
-  useNuiEvent("phone:deviceReady", () => requestFeed());
-  useNuiEvent("phone:deviceClosed", () => {
+  useNuiEvent<{ deviceId?: string; phoneId?: string }>("phone:deviceReady", (payload) => {
     if (!fiveM) return;
+    setCurrentUser(EMPTY_INSTA_USER);
     setPosts([]);
     setStories([]);
     setLives([]);
+    setUsers([]);
+    setNotifications([]);
+    setActiveStoryAuthorId(null);
+    setActiveStoryIndex(null);
+    setActiveLiveId(null);
+    setWalletBalance(0);
+    setLiveBankBalance(0);
+    setBankProviderName("Bankszámla");
     setWalletTransactions([]);
+    setWalletSummary({ totalSent: 0, totalReceived: 0, totalToppedUp: 0 });
+    requestFeed(EMPTY_INSTA_USER, payload);
+  });
+  useNuiEvent("phone:deviceClosed", () => {
+    if (!fiveM) return;
+    setCurrentUser(EMPTY_INSTA_USER);
+    setPosts([]);
+    setStories([]);
+    setLives([]);
+    setUsers([]);
+    setNotifications([]);
+    setActiveStoryAuthorId(null);
+    setActiveStoryIndex(null);
+    setActiveLiveId(null);
+    setWalletBalance(0);
+    setLiveBankBalance(0);
+    setWalletTransactions([]);
+    setWalletSummary({ totalSent: 0, totalReceived: 0, totalToppedUp: 0 });
   });
 
   useNuiEvent<{ message?: string }>("instasnap:error", (payload) => {
@@ -789,8 +832,10 @@ export function InstaSnapProvider({ children }: { children: ReactNode }) {
     });
   });
 
-  useNuiEvent<{ success?: boolean; message?: string; balance?: number }>("instasnap:walletResult", (payload) => {
+  useNuiEvent<{ success?: boolean; message?: string; balance?: number; bankBalance?: number; bankProvider?: string }>("instasnap:walletResult", (payload) => {
     if (typeof payload?.balance === "number") setWalletBalance(Math.max(0, payload.balance));
+    if (typeof payload?.bankBalance === "number") setLiveBankBalance(Math.max(0, payload.bankBalance));
+    if (payload?.bankProvider) setBankProviderName(payload.bankProvider);
     if (payload?.success) requestFeed();
     addNotification({
       id: `instasnap_wallet_${Date.now()}`,
@@ -1243,8 +1288,11 @@ export function InstaSnapProvider({ children }: { children: ReactNode }) {
   );
 
   const topUpLiveWallet = useCallback(async (amount: number): Promise<boolean> => {
-    const availableBankBalance = isFiveMEnv() ? liveBankBalance : bankAccount;
-    if (amount <= 0 || availableBankBalance < amount) {
+    const fiveMRuntime = isFiveMEnv();
+    const availableBankBalance = fiveMRuntime ? liveBankBalance : bankAccount;
+    // FiveM alatt a szerver az autoritás. A kliensoldali egyenleg lehet régebbi,
+    // ezért önmagában nem blokkolhatja a valódi banki terhelés megkísérlését.
+    if (amount <= 0 || (!fiveMRuntime && availableBankBalance < amount)) {
       addNotification({
         id: `instasnap_topup_error_${Date.now()}`,
         appId: "instasnap",
@@ -1255,7 +1303,7 @@ export function InstaSnapProvider({ children }: { children: ReactNode }) {
       return false;
     }
 
-    if (!isFiveMEnv()) {
+    if (!fiveMRuntime) {
       const debited = await transferMoney("INSTASNAP-LIVE", amount, "InstaSnap Live egyenleg feltöltés");
       if (!debited) return false;
       setWalletBalance((previous) => previous + amount);
@@ -1383,6 +1431,7 @@ export function InstaSnapProvider({ children }: { children: ReactNode }) {
         hashtags,
         walletBalance,
         liveBankBalance,
+        bankProviderName,
         walletTransactions,
         walletSummary,
         verifiedBusinesses,

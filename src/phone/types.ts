@@ -67,9 +67,13 @@ export type PhoneNotification = {
 
 export type CallState = {
   active: boolean;
+  callId?: string;
   name: string;
   number: string;
   incoming: boolean;
   answered: boolean;
   seconds: number;
+  status?: "dialing" | "ringing" | "incoming" | "connecting" | "active" | "ending" | "failed";
+  reason?: string;
+  voiceProvider?: string;
 };

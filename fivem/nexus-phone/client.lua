@@ -1,6 +1,52 @@
 local phoneOpen = false
 local phoneNumber = nil
 local activeProfile = nil
+local peekOnlySession = false
+local pendingPeekOpen = nil
+
+local function hiddenPeekConfig()
+    local cfg = Config.HiddenPeek or {}
+    return {
+        enabled = cfg.Enabled ~= false,
+        showNotifications = cfg.ShowNotifications ~= false,
+        notificationDurationMs = math.max(500, tonumber(cfg.NotificationDuration) or 3000),
+        showIncomingCalls = cfg.ShowIncomingCalls ~= false,
+        incomingCallDurationMs = math.max(0, tonumber(cfg.IncomingCallDuration) or 0),
+        allowCallActions = cfg.AllowCallActions ~= false,
+    }
+end
+
+local function sendHiddenPeekConfig()
+    SendNUIMessage({ action = 'phone:peekConfig', payload = hiddenPeekConfig() })
+end
+
+function NexusPhoneGetActiveDeviceContext()
+    if type(activeProfile) ~= 'table' or not activeProfile.deviceId then return nil end
+    return {
+        deviceId = activeProfile.deviceId,
+        phoneId = activeProfile.phoneId or activeProfile.deviceId,
+        phoneNumber = activeProfile.phoneNumber or phoneNumber,
+    }
+end
+
+function NexusPhoneMatchesActiveDevice(deviceId, phoneId)
+    local active = NexusPhoneGetActiveDeviceContext()
+    if not active then return false end
+    if deviceId and tostring(deviceId) ~= tostring(active.deviceId) then return false end
+    if phoneId and tostring(phoneId) ~= tostring(active.phoneId) then return false end
+    return true
+end
+
+local function activeDeviceRequest(data)
+    local active = NexusPhoneGetActiveDeviceContext()
+    if not active then return nil end
+    local payload = type(data) == 'table' and data or {}
+    if payload.deviceId and tostring(payload.deviceId) ~= tostring(active.deviceId) then return nil end
+    if payload.phoneId and tostring(payload.phoneId) ~= tostring(active.phoneId) then return nil end
+    payload.deviceId = active.deviceId
+    payload.phoneId = active.phoneId
+    return payload
+end
 
 local function setPhoneVisible(state)
     local wasOpen = phoneOpen
@@ -15,8 +61,13 @@ local function setPhoneVisible(state)
         -- Következő megnyitáskor mindig az inventoryból kiválasztott fizikai item
         -- phoneDeviceId-ja lesz az aktuális telefon.
         if wasOpen then
-            SendNUIMessage({ action = 'phone:deviceClosed' })
+            local closedContext = NexusPhoneGetActiveDeviceContext()
+            SendNUIMessage({ action = 'phone:deviceClosed', payload = closedContext })
             TriggerServerEvent('nexus-phone:deviceClosed')
+            TriggerEvent('nexus-phone:client:deviceContextChanged', nil, closedContext)
+            activeProfile = nil
+            phoneNumber = nil
+            peekOnlySession = false
         end
     end
 
@@ -26,69 +77,93 @@ end
 
 --- a NUI kéri az induló adatokat (nyelv, keret, szám, névjegyek, stb.)
 RegisterNUICallback('getPhoneData', function(_, cb)
-    cb(activeProfile or {
-        locale = Config.Locale,
-        defaultFrame = Config.DefaultFrame,
-        allowFrameChange = (not Config.UseModelItems) and Config.AllowFrameChange,
-        phoneNumber = phoneNumber or (Config.NumberPrefix .. '0199'),
-    })
+    local data = {}
+    if type(activeProfile) == 'table' then
+        for key, value in pairs(activeProfile) do data[key] = value end
+    else
+        data.locale = Config.Locale
+        data.defaultFrame = Config.DefaultFrame
+        data.allowFrameChange = (not Config.UseModelItems) and Config.AllowFrameChange
+        data.phoneNumber = phoneNumber or (Config.NumberPrefix .. '0199')
+    end
+    data.peekConfig = hiddenPeekConfig()
+    cb(data)
 end)
 
 --- első beállítás állapota (új telefon = nincs mentett adat)
 local setupCb = nil
+local setupCbContext = nil
 
 RegisterNetEvent('nexus-phone:setupState', function(payload)
-    if setupCb then
+    if setupCb and type(payload) == 'table'
+        and NexusPhoneMatchesActiveDevice(payload.deviceId, payload.phoneId)
+        and NexusPhoneMatchesActiveDevice(setupCbContext and setupCbContext.deviceId, setupCbContext and setupCbContext.phoneId) then
         setupCb(payload or { completed = false, owner = '', completedAt = nil })
         setupCb = nil
+        setupCbContext = nil
     end
 end)
 
 RegisterNUICallback('getSetupState', function(data, cb)
+    local payload = activeDeviceRequest(data)
+    if not payload then
+        cb({ completed = false, owner = '', completedAt = nil, ok = false })
+        return
+    end
     setupCb = cb
-    TriggerServerEvent('nexus-phone:getSetupState')
+    local requestCb = cb
+    setupCbContext = { deviceId = payload.deviceId, phoneId = payload.phoneId }
+    TriggerServerEvent('nexus-phone:getSetupState', payload)
     -- ha a szerver nem válaszol, új telefonként kezeljük
     SetTimeout(3000, function()
-        if setupCb then
+        if setupCb == requestCb then
             setupCb({ completed = false, owner = '', completedAt = nil })
             setupCb = nil
+            setupCbContext = nil
         end
     end)
 end)
 
 RegisterNUICallback('saveSetupState', function(data, cb)
-    TriggerServerEvent('nexus-phone:saveSetupState', data)
-    cb('ok')
+    local payload = activeDeviceRequest(data)
+    if payload then TriggerServerEvent('nexus-phone:saveSetupState', payload) end
+    cb({ ok = payload ~= nil })
 end)
 
 RegisterNUICallback('getInstalledApps', function(data, cb)
-    TriggerServerEvent('nexus-phone:getInstalledApps', data.phoneNumber)
-    cb('ok')
+    local payload = activeDeviceRequest(data)
+    if payload then TriggerServerEvent('nexus-phone:getInstalledApps', payload) end
+    cb({ ok = payload ~= nil })
 end)
 
 RegisterNUICallback('saveInstalledApps', function(data, cb)
-    TriggerServerEvent('nexus-phone:saveInstalledApps', data)
-    cb('ok')
+    local payload = activeDeviceRequest(data)
+    if payload then TriggerServerEvent('nexus-phone:saveInstalledApps', payload) end
+    cb({ ok = payload ~= nil })
 end)
 
-RegisterNUICallback('getAppLayout', function(_, cb)
-    TriggerServerEvent('nexus-phone:getAppLayout')
-    cb('ok')
+RegisterNUICallback('getAppLayout', function(data, cb)
+    local payload = activeDeviceRequest(data)
+    if payload then TriggerServerEvent('nexus-phone:getAppLayout', payload) end
+    cb({ ok = payload ~= nil })
 end)
 
 RegisterNUICallback('saveAppLayout', function(data, cb)
-    TriggerServerEvent('nexus-phone:saveAppLayout', data or {})
-    cb('ok')
+    local payload = activeDeviceRequest(data)
+    if payload then TriggerServerEvent('nexus-phone:saveAppLayout', payload) end
+    cb({ ok = payload ~= nil })
 end)
 
-RegisterNUICallback('getMusicLibrary', function(_, cb)
-    TriggerServerEvent('nexus-phone:getMusicLibrary')
-    cb('ok')
+RegisterNUICallback('getMusicLibrary', function(data, cb)
+    local payload = activeDeviceRequest(data)
+    if payload then TriggerServerEvent('nexus-phone:getMusicLibrary', payload) end
+    cb({ ok = payload ~= nil })
 end)
 
 RegisterNUICallback('saveMusicLibrary', function(data, cb)
-    TriggerServerEvent('nexus-phone:saveMusicLibrary', data or {})
-    cb('ok')
+    local payload = activeDeviceRequest(data)
+    if payload then TriggerServerEvent('nexus-phone:saveMusicLibrary', payload) end
+    cb({ ok = payload ~= nil })
 end)
 
 --- Zenelejátszó & FiveM Kihangosító (3D Térhatás xsound / pma integrációval)
@@ -175,17 +250,10 @@ CreateThread(function()
     end
 end)
 
-RegisterNUICallback('callAudioSettings', function(data, cb)
-    if GetResourceState('pma-voice') == 'started' then
-        pcall(function() exports['pma-voice']:setCallVolume(data.speaker and 100 or 60) end)
-    end
-    NetworkSetVoiceActive(data.muted ~= true)
-    cb('ok')
-end)
-
 RegisterNUICallback('saveSettings', function(data, cb)
-    TriggerServerEvent('nexus-phone:saveSettings', data.settings or {})
-    cb('ok')
+    local payload = activeDeviceRequest(data)
+    if payload then TriggerServerEvent('nexus-phone:saveSettings', payload) end
+    cb({ ok = payload ~= nil })
 end)
 
 RegisterNUICallback('close', function(_, cb)
@@ -195,16 +263,22 @@ end)
 
 RegisterNetEvent('nexus-phone:setNumber', function(number)
     phoneNumber = number
+    if activeProfile then activeProfile.phoneNumber = number end
     SendNUIMessage({ action = 'setPhoneNumber', payload = number })
 end)
 
-RegisterNetEvent('nexus-phone:openDevice', function(profile)
+RegisterNetEvent('nexus-phone:openDevice', function(profile, options)
+    options = type(options) == 'table' and options or {}
     activeProfile = profile or {}
     phoneNumber = activeProfile.phoneNumber
+    peekOnlySession = options.peekOnly == true
+    local deviceContext = NexusPhoneGetActiveDeviceContext()
+    TriggerEvent('nexus-phone:client:deviceContextChanged', deviceContext)
     SendNUIMessage({
         action = 'phone:deviceReady',
         payload = {
             deviceId = activeProfile.deviceId,
+            phoneId = activeProfile.phoneId or activeProfile.deviceId,
             phoneNumber = phoneNumber
         }
     })
@@ -216,7 +290,59 @@ RegisterNetEvent('nexus-phone:openDevice', function(profile)
     SendNUIMessage({ action = 'setNotifications', payload = activeProfile.notifications or {} })
     SendNUIMessage({ action = 'setBankData', payload = activeProfile.bankData or {} })
     SendNUIMessage({ action = 'setBadges', payload = activeProfile.badges or {} })
-    setPhoneVisible(true)
+    sendHiddenPeekConfig()
+
+    if peekOnlySession then
+        phoneOpen = false
+        SetNuiFocus(false, false)
+        SendNUIMessage({ action = 'setVisible', visible = false })
+    else
+        setPhoneVisible(true)
+        if pendingPeekOpen and pendingPeekOpen.appId then
+            SendNUIMessage({
+                action = 'openApp',
+                payload = { appId = pendingPeekOpen.appId, payload = pendingPeekOpen.payload }
+            })
+        end
+        pendingPeekOpen = nil
+    end
+end)
+
+RegisterNetEvent('nexus-phone:closePeekDevice', function(context)
+    if phoneOpen or not peekOnlySession then return end
+    context = type(context) == 'table' and context or {}
+    if not NexusPhoneMatchesActiveDevice(context.deviceId, context.phoneId) then return end
+
+    local closedContext = NexusPhoneGetActiveDeviceContext()
+    local closePayload = closedContext or {}
+    closePayload.preserveHeadsUp = true
+    SendNUIMessage({ action = 'phone:deviceClosed', payload = closePayload })
+    TriggerEvent('nexus-phone:client:deviceContextChanged', nil, closedContext)
+    activeProfile = nil
+    phoneNumber = nil
+    peekOnlySession = false
+end)
+
+RegisterNUICallback('openFromPeek', function(data, cb)
+    data = type(data) == 'table' and data or {}
+    local requestedApp = type(data.appId) == 'string' and data.appId or nil
+
+    if activeProfile then
+        if peekOnlySession then
+            local context = NexusPhoneGetActiveDeviceContext()
+            TriggerServerEvent('nexus-phone:promotePeekDevice', context)
+            peekOnlySession = false
+        end
+        setPhoneVisible(true)
+        if requestedApp then
+            SendNUIMessage({ action = 'openApp', payload = { appId = requestedApp, payload = data.payload } })
+        end
+    else
+        pendingPeekOpen = { appId = requestedApp, payload = data.payload }
+        TriggerServerEvent('nexus-phone:requestOpen')
+    end
+
+    cb({ ok = true, pending = activeProfile == nil })
 end)
 
 RegisterNetEvent('nexus-phone:noPhoneItem', function()
@@ -235,43 +361,30 @@ RegisterNetEvent('nexus-phone:musicLibrary', function(payload)
     SendNUIMessage({ action = 'setMusicLibrary', payload = payload or { playlists = {} } })
 end)
 
-RegisterNetEvent('nexus-phone:callAnswered', function()
-    SendNUIMessage({ action = 'callAnswered' })
-end)
-
-RegisterNetEvent('nexus-phone:endCall', function(payload)
-    NetworkSetVoiceActive(true)
-    if GetResourceState('pma-voice') == 'started' then
-        pcall(function() exports['pma-voice']:setCallVolume(60) end)
-    end
-    SendNUIMessage({ action = 'endCall', payload = payload })
-end)
-
 RegisterNetEvent('nexus-phone:notification', function(payload)
     SendNUIMessage({ action = 'notification', payload = payload })
+end)
+
+CreateThread(function()
+    Wait(250)
+    sendHiddenPeekConfig()
 end)
 
 RegisterNetEvent('nexus-phone:receiveMessage', function(payload)
     SendNUIMessage({ action = 'receiveMessage', payload = payload })
 end)
 
-RegisterNetEvent('nexus-phone:receiveCall', function(payload)
-    SendNUIMessage({ action = 'receiveCall', payload = payload })
-end)
-
-RegisterNetEvent('nexus-phone:missedCall', function(payload)
-    SendNUIMessage({ action = 'missedCall', payload = payload })
-end)
-
 RegisterNetEvent('nexus-phone:bankTransaction', function(payload)
     SendNUIMessage({ action = 'bankTransaction', payload = payload })
 end)
 
-RegisterNetEvent('nexus-phone:setBadge', function(appId, count)
+RegisterNetEvent('nexus-phone:setBadge', function(appId, count, context)
+    if type(context) == 'table' and not NexusPhoneMatchesActiveDevice(context.deviceId, context.phoneId) then return end
     SendNUIMessage({ action = 'setBadge', payload = { appId = appId, count = count } })
 end)
 
-RegisterNetEvent('nexus-phone:clearBadge', function(appId)
+RegisterNetEvent('nexus-phone:clearBadge', function(appId, context)
+    if type(context) == 'table' and not NexusPhoneMatchesActiveDevice(context.deviceId, context.phoneId) then return end
     SendNUIMessage({ action = 'clearBadge', payload = { appId = appId } })
 end)
 
@@ -298,18 +411,130 @@ RegisterNUICallback('appOpened', function(data, cb)
     cb('ok')
 end)
 
--- Az induláskor lekért opcionális modulok üres állapotban is mindig érvényes
--- JSON választ adnak, így a NUI fetch nem próbál üres response body-t parse-olni.
-RegisterNUICallback('auth_getAccounts', function(_, cb)
-    cb({ accounts = {}, activeAccountId = nil })
+local function nexusAccountsState()
+    if type(activeProfile) ~= 'table' then return nil end
+    if type(activeProfile.nexusAccounts) ~= 'table' then
+        activeProfile.nexusAccounts = { accounts = {}, activeAccountId = nil }
+    end
+    if type(activeProfile.nexusAccounts.accounts) ~= 'table' then
+        activeProfile.nexusAccounts.accounts = {}
+    end
+    return activeProfile.nexusAccounts
+end
+
+local function saveNexusAccountsState()
+    local state = nexusAccountsState()
+    if not state then return false end
+    local payload = activeDeviceRequest({
+        accounts = state.accounts,
+        activeAccountId = state.activeAccountId,
+    })
+    if not payload then return false end
+    TriggerServerEvent('nexus-phone:saveNexusAccounts', payload)
+    return true
+end
+
+local function upsertNexusAccount(account)
+    local state = nexusAccountsState()
+    if not state or type(account) ~= 'table' or type(account.id) ~= 'string' then return nil end
+    local replaced = false
+    for index, existing in ipairs(state.accounts) do
+        if type(existing) == 'table' and tostring(existing.id) == tostring(account.id) then
+            state.accounts[index] = account
+            replaced = true
+            break
+        end
+    end
+    if not replaced then table.insert(state.accounts, 1, account) end
+    while #state.accounts > 10 do table.remove(state.accounts) end
+    return account
+end
+
+-- A Nexus-fiókok is a fizikai telefon profiljában élnek, nem a közös NUI
+-- localStorage-ban. Így két inventory telefon nem örökli egymás bejelentkezését.
+RegisterNUICallback('auth_getAccounts', function(data, cb)
+    if not activeDeviceRequest(data) then
+        cb({ accounts = {}, activeAccountId = nil, ok = false })
+        return
+    end
+    local state = nexusAccountsState() or { accounts = {}, activeAccountId = nil }
+    cb({ accounts = state.accounts, activeAccountId = state.activeAccountId, ok = true })
+end)
+
+RegisterNUICallback('auth_register', function(data, cb)
+    if not activeDeviceRequest(data) then return cb({ success = false, error = 'stale_phone_session' }) end
+    local account = upsertNexusAccount(data.account)
+    if not account then return cb({ success = false, error = 'invalid_account' }) end
+    local state = nexusAccountsState()
+    state.activeAccountId = account.id
+    saveNexusAccountsState()
+    cb({ success = true, account = account })
+end)
+
+RegisterNUICallback('auth_login', function(data, cb)
+    if not activeDeviceRequest(data) then return cb({ success = false, error = 'stale_phone_session' }) end
+    local account = upsertNexusAccount(data.account)
+    if not account then return cb({ success = false, error = 'invalid_account' }) end
+    local state = nexusAccountsState()
+    state.activeAccountId = account.id
+    saveNexusAccountsState()
+    cb({ success = true, account = account })
+end)
+
+RegisterNUICallback('auth_switchAccount', function(data, cb)
+    if not activeDeviceRequest(data) then return cb({ success = false, error = 'stale_phone_session' }) end
+    local state = nexusAccountsState()
+    local selected = nil
+    for _, account in ipairs(state.accounts) do
+        if type(account) == 'table' and tostring(account.id) == tostring(data.accountId) then
+            selected = account
+            break
+        end
+    end
+    if not selected then return cb({ success = false, error = 'account_not_found' }) end
+    state.activeAccountId = selected.id
+    saveNexusAccountsState()
+    cb({ success = true, account = selected })
+end)
+
+RegisterNUICallback('auth_logout', function(data, cb)
+    if not activeDeviceRequest(data) then return cb({ success = false, error = 'stale_phone_session' }) end
+    local state = nexusAccountsState()
+    state.activeAccountId = nil
+    saveNexusAccountsState()
+    cb({ success = true })
+end)
+
+RegisterNUICallback('auth_updateProfile', function(data, cb)
+    if not activeDeviceRequest(data) then return cb({ success = false, error = 'stale_phone_session' }) end
+    local account = upsertNexusAccount(data.account)
+    if not account then return cb({ success = false, error = 'invalid_account' }) end
+    saveNexusAccountsState()
+    cb({ success = true, account = account })
+end)
+
+RegisterNUICallback('auth_removeAccount', function(data, cb)
+    if not activeDeviceRequest(data) then return cb({ success = false, error = 'stale_phone_session' }) end
+    local state = nexusAccountsState()
+    for index = #state.accounts, 1, -1 do
+        local account = state.accounts[index]
+        if type(account) == 'table' and tostring(account.id) == tostring(data.accountId) then
+            table.remove(state.accounts, index)
+        end
+    end
+    if tostring(state.activeAccountId) == tostring(data.accountId) then
+        state.activeAccountId = state.accounts[1] and state.accounts[1].id or nil
+    end
+    saveNexusAccountsState()
+    cb({ success = true, activeAccountId = state.activeAccountId })
 end)
 
 local forwardedCallbacks = {
     'addContact', 'editContact', 'removeContact', 'toggleFavoriteContact',
     'blockNumber', 'unblockNumber', 'sendMessage', 'addReaction',
-    'startCall', 'answerCall', 'endCall', 'takePhoto', 'addPhoto', 'deletePhoto',
+    'takePhoto', 'addPhoto', 'deletePhoto',
     'sendServiceCall', 'showWalletCard', 'garageAction', 'bankTransfer', 'transferMoney',
-    'phone:getPlayerData', 'phone:sendSMS', 'phone:transferBank', 'phone:callNumber'
+    'phone:getPlayerData', 'phone:sendSMS', 'phone:transferBank'
 }
 
 for _, callbackName in ipairs(forwardedCallbacks) do
