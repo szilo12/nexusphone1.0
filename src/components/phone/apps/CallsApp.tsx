@@ -6,7 +6,6 @@ import {
   Grid3X3,
   Voicemail,
   Phone,
-  Info,
   Plus,
   Delete,
   MessageCircle,
@@ -89,6 +88,23 @@ export function CallsApp({ onBack }: { onBack: () => void }) {
 
   const title =
     tab === "keypad" ? t("keypad") : tab === "voicemail" ? t("voicemail") : t(tab);
+
+  const openMessagesFor = (number: string, fallbackName?: string) => {
+    if (!number) return;
+    const savedContact = contacts.find(
+      (contact) => phoneDigits(contact.number) === phoneDigits(number),
+    );
+    openApp("messages", {
+      number,
+      name: savedContact?.name || fallbackName || number,
+      focusComposer: true,
+      source: "calls",
+    });
+  };
+
+  const dialContact = dial
+    ? contacts.find((contact) => phoneDigits(contact.number) === phoneDigits(dial))
+    : undefined;
 
   return (
     <AppScreen
@@ -200,8 +216,9 @@ export function CallsApp({ onBack }: { onBack: () => void }) {
                     <button
                       type="button"
                       onClick={() => {
+                        const target = selectedContact;
                         setSelectedContact(null);
-                        openApp("messages");
+                        openMessagesFor(target.number, target.name);
                       }}
                       className="flex flex-col items-center gap-1 bg-app-blue text-white p-3 rounded-2xl flex-1 shadow-md hover:scale-105 transition-transform"
                     >
@@ -347,6 +364,18 @@ export function CallsApp({ onBack }: { onBack: () => void }) {
                     </span>
                     <button
                       type="button"
+                      aria-label={t("messages") || "Üzenet"}
+                      title={t("messages") || "Üzenet"}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openMessagesFor(c.number, c.name);
+                      }}
+                      className="flex h-8 w-8 items-center justify-center rounded-full bg-app-blue shadow"
+                    >
+                      <MessageCircle className="h-4 w-4 text-primary-foreground" />
+                    </button>
+                    <button
+                      type="button"
                       aria-label={t("call")}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -368,16 +397,36 @@ export function CallsApp({ onBack }: { onBack: () => void }) {
             {contacts
               .filter((c) => c.favorite)
               .map((c, i, arr) => (
-                <button
+                <div
                   key={c.id}
-                  type="button"
-                  onClick={() => startCall(c.number, c.name)}
-                  className={`flex w-full items-center gap-3 px-3 py-3 text-left ${i < arr.length - 1 ? "border-b border-border" : ""}`}
+                  className={`flex w-full items-center gap-3 px-3 py-3 ${i < arr.length - 1 ? "border-b border-border" : ""}`}
                 >
                   <Avatar name={c.name} />
-                  <span className="flex-1 text-[15px] font-semibold text-foreground">{c.name}</span>
-                  <Phone className="h-4 w-4 text-app-green" />
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => startCall(c.number, c.name)}
+                    className="min-w-0 flex-1 text-left"
+                  >
+                    <span className="block truncate text-[15px] font-semibold text-foreground">{c.name}</span>
+                    <span className="block truncate text-[11px] text-muted-foreground">{c.number}</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t("messages") || "Üzenet"}
+                    onClick={() => openMessagesFor(c.number, c.name)}
+                    className="flex h-8 w-8 items-center justify-center rounded-full bg-app-blue/10 text-app-blue"
+                  >
+                    <MessageCircle className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t("call") || "Hívás"}
+                    onClick={() => startCall(c.number, c.name)}
+                    className="flex h-8 w-8 items-center justify-center rounded-full bg-app-green/10 text-app-green"
+                  >
+                    <Phone className="h-4 w-4" />
+                  </button>
+                </div>
               ))}
           </div>
         )}
@@ -422,7 +471,15 @@ export function CallsApp({ onBack }: { onBack: () => void }) {
                       </span>
                     </button>
                     <span className="text-[12px] text-muted-foreground">{c.time}</span>
-                    <Info className="h-4 w-4 text-app-blue" />
+                    <button
+                      type="button"
+                      aria-label={t("messages") || "Üzenet"}
+                      title={t("messages") || "Üzenet"}
+                      onClick={() => openMessagesFor(c.number, c.name)}
+                      className="flex h-8 w-8 items-center justify-center rounded-full bg-app-blue/10 text-app-blue transition-transform active:scale-95"
+                    >
+                      <MessageCircle className="h-4 w-4" />
+                    </button>
                   </div>
                 ))}
             </div>
@@ -436,6 +493,9 @@ export function CallsApp({ onBack }: { onBack: () => void }) {
               <p className="text-[30px] font-bold tracking-wider text-foreground break-all text-center px-2">
                 {dial}
               </p>
+              {dialContact && (
+                <p className="mt-0.5 text-[13px] font-semibold text-muted-foreground">{dialContact.name}</p>
+              )}
               {dial ? (
                 <button
                   type="button"
@@ -479,14 +539,22 @@ export function CallsApp({ onBack }: { onBack: () => void }) {
               ))}
             </div>
 
-            {/* Action Buttons: Call and Delete */}
-            <div className="mt-5 flex items-center justify-center gap-8 w-full max-w-[240px]">
-              <span className="h-12 w-12" /> {/* Spacer */}
+            {/* Action Buttons: Message, Call and Delete */}
+            <div className="mt-5 flex items-center justify-center gap-6 w-full max-w-[260px]">
+              <button
+                type="button"
+                aria-label={t("messages") || "Üzenet"}
+                disabled={!dial}
+                onClick={() => openMessagesFor(dial, dialContact?.name)}
+                className="flex h-12 w-12 items-center justify-center rounded-full bg-app-blue shadow-lg active:scale-95 transition-transform disabled:opacity-30"
+              >
+                <MessageCircle className="h-5 w-5 text-white" />
+              </button>
               <button
                 type="button"
                 aria-label={t("call")}
                 disabled={!dial}
-                onClick={() => startCall(dial)}
+                onClick={() => startCall(dial, dialContact?.name)}
                 className="flex h-16 w-16 items-center justify-center rounded-full bg-app-green shadow-lg active:scale-95 transition-transform disabled:opacity-30"
               >
                 <Phone className="h-7 w-7 text-white fill-current" />
@@ -531,9 +599,14 @@ export function CallsApp({ onBack }: { onBack: () => void }) {
                   >
                     <Phone className="h-4 w-4 text-primary-foreground" />
                   </button>
-                  <span className="flex h-8 w-8 items-center justify-center rounded-full bg-app-blue">
+                  <button
+                    type="button"
+                    aria-label={t("messages") || "Üzenet"}
+                    onClick={() => openMessagesFor(c.number, c.name)}
+                    className="flex h-8 w-8 items-center justify-center rounded-full bg-app-blue"
+                  >
                     <MessageCircle className="h-4 w-4 text-primary-foreground" />
-                  </span>
+                  </button>
                   <span className="flex h-8 w-8 items-center justify-center rounded-full bg-app-red">
                     <Trash2 className="h-4 w-4 text-primary-foreground" />
                   </span>

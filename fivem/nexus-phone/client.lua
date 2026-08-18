@@ -415,6 +415,10 @@ RegisterNetEvent('nexus-phone:receiveMessage', function(payload)
     SendNUIMessage({ action = 'receiveMessage', payload = payload })
 end)
 
+RegisterNetEvent('nexus-phone:messageAck', function(payload)
+    SendNUIMessage({ action = 'messages:messageAck', payload = payload or {} })
+end)
+
 RegisterNetEvent('nexus-phone:bankTransaction', function(payload)
     SendNUIMessage({ action = 'bankTransaction', payload = payload })
 end)
@@ -571,11 +575,21 @@ RegisterNUICallback('auth_removeAccount', function(data, cb)
 end)
 
 local forwardedCallbacks = {
-    'sendMessage', 'addReaction',
+    'addReaction',
     'takePhoto', 'addPhoto', 'deletePhoto',
     'sendServiceCall', 'showWalletCard', 'garageAction', 'bankTransfer', 'transferMoney',
     'phone:getPlayerData', 'phone:sendSMS', 'phone:transferBank'
 }
+
+RegisterNUICallback('sendMessage', function(data, cb)
+    local payload = activeDeviceRequest(data)
+    if not payload then
+        cb({ ok = false, error = 'stale_phone_session' })
+        return
+    end
+    TriggerServerEvent('nexus-phone:nuiAction', 'sendMessage', payload)
+    cb({ ok = true, pending = true, requestId = payload.requestId })
+end)
 
 local contactCallbacks = {
     'addContact', 'editContact', 'removeContact', 'toggleFavoriteContact',

@@ -1,102 +1,753 @@
-import { useState } from "react";
-import { MapPin, Navigation, Shield, HeartPulse, Wrench, Building2, Landmark, ShoppingBag, Fuel, Check } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Building2,
+  Car,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  Compass,
+  Crosshair,
+  Fuel,
+  HeartPulse,
+  Landmark,
+  Layers,
+  MapPin,
+  Navigation,
+  Plus,
+  Radio,
+  Search,
+  Share2,
+  Shield,
+  ShoppingBag,
+  Sparkles,
+  Star,
+  Trash2,
+  Wrench,
+  X,
+} from "lucide-react";
 import { usePhone } from "@/phone/store";
 import { AppScreen } from "../AppScreen";
 import { fetchNui } from "@/lib/nui";
+import { useNuiEvent } from "@/hooks/useNuiEvent";
+import { GtaMap, type GtaMapMarker } from "../maps/GtaMap";
+import type { GtaCoordinate } from "@/phone/maps/coordinates";
+import { formatDistance, gtaDistance, locationLabel } from "@/phone/maps/coordinates";
+import { DEFAULT_NEXUS_MAP_CONFIG, normalizeMapConfig, type NexusMapRuntimeConfig, type NexusMapStyle } from "@/phone/maps/config";
+import type { LiveLocationPoint } from "@/phone/maps/liveLocation";
+import { liveLocationActive, liveLocationRemaining } from "@/phone/maps/liveLocation";
 
 interface LocationPoi {
   id: string;
-  nameKey: string;
-  fallbackName: string;
-  category: string;
+  name: string;
+  category: "police" | "ems" | "mechanic" | "garage" | "bank" | "shop" | "gas";
   icon: any;
   color: string;
+  badgeBg: string;
+  tone: GtaMapMarker["tone"];
   coords: { x: number; y: number };
 }
 
+interface SavedLocation {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  createdAt: number;
+}
+
+interface OwnedVehicle {
+  id: string;
+  plate: string;
+  modelName: string;
+  coords: { x: number; y: number };
+  stored: boolean;
+}
+
 const POIS: LocationPoi[] = [
-  { id: "p1", nameKey: "poiPolice", fallbackName: "Rendőrség (LSPD HQ)", category: "police", icon: Shield, color: "text-app-blue bg-app-blue/15", coords: { x: 425.1, y: -979.5 } },
-  { id: "p2", nameKey: "poiHospital", fallbackName: "Pillbox Kórház (EMS)", category: "ems", icon: HeartPulse, color: "text-app-red bg-app-red/15", coords: { x: 298.2, y: -584.2 } },
-  { id: "p3", nameKey: "poiMechanic", fallbackName: "Benny's Szerelőműhely", category: "mechanic", icon: Wrench, color: "text-app-orange bg-app-orange/15", coords: { x: -211.5, y: -1324.0 } },
-  { id: "p4", nameKey: "poiGarage", fallbackName: "Pillbox Központi Garázs", category: "garage", icon: Building2, color: "text-purple-500 bg-purple-500/15", coords: { x: 215.1, y: -810.2 } },
-  { id: "p5", nameKey: "poiBank", fallbackName: "Legion Square Bank", category: "bank", icon: Landmark, color: "text-app-green bg-app-green/15", coords: { x: 150.1, y: -1040.2 } },
-  { id: "p6", nameKey: "poiShop", fallbackName: "24/7 Szupermarket", category: "shop", icon: ShoppingBag, color: "text-sky-500 bg-sky-500/15", coords: { x: 25.1, y: -1347.1 } },
-  { id: "p7", nameKey: "poiGas", fallbackName: "LTD Benzinkút", category: "gas", icon: Fuel, color: "text-amber-500 bg-amber-500/15", coords: { x: -70.1, y: -1761.5 } },
+  { id: "p1", name: "Rendőrség (LSPD HQ)", category: "police", icon: Shield, color: "text-blue-400", badgeBg: "bg-blue-500/20 border-blue-500/30 text-blue-300", tone: "blue", coords: { x: 425.1, y: -979.5 } },
+  { id: "p2", name: "Pillbox Kórház (EMS)", category: "ems", icon: HeartPulse, color: "text-rose-400", badgeBg: "bg-rose-500/20 border-rose-500/30 text-rose-300", tone: "red", coords: { x: 298.2, y: -584.2 } },
+  { id: "p3", name: "Benny's Szerelőműhely", category: "mechanic", icon: Wrench, color: "text-amber-400", badgeBg: "bg-amber-500/20 border-amber-500/30 text-amber-300", tone: "amber", coords: { x: -211.5, y: -1324.0 } },
+  { id: "p4", name: "Pillbox Központi Garázs", category: "garage", icon: Building2, color: "text-purple-400", badgeBg: "bg-purple-500/20 border-purple-500/30 text-purple-300", tone: "purple", coords: { x: 215.1, y: -810.2 } },
+  { id: "p5", name: "Legion Square Bank", category: "bank", icon: Landmark, color: "text-emerald-400", badgeBg: "bg-emerald-500/20 border-emerald-500/30 text-emerald-300", tone: "green", coords: { x: 150.1, y: -1040.2 } },
+  { id: "p6", name: "24/7 Szupermarket", category: "shop", icon: ShoppingBag, color: "text-sky-400", badgeBg: "bg-sky-500/20 border-sky-500/30 text-sky-300", tone: "blue", coords: { x: 25.1, y: -1347.1 } },
+  { id: "p7", name: "LTD Benzinkút", category: "gas", icon: Fuel, color: "text-orange-400", badgeBg: "bg-orange-500/20 border-orange-500/30 text-orange-300", tone: "amber", coords: { x: -70.1, y: -1761.5 } },
+  { id: "p8", name: "Paleto Sheriff Station", category: "police", icon: Shield, color: "text-blue-400", badgeBg: "bg-blue-500/20 border-blue-500/30 text-blue-300", tone: "blue", coords: { x: -448.2, y: 6012.3 } },
+  { id: "p9", name: "Sandy Shores Orvosi Központ", category: "ems", icon: HeartPulse, color: "text-rose-400", badgeBg: "bg-rose-500/20 border-rose-500/30 text-rose-300", tone: "red", coords: { x: 1839.2, y: 3672.8 } },
 ];
 
-export function MapsApp({ onBack }: { onBack: () => void }) {
-  const { t, notify } = usePhone();
-  const [activePoi, setActivePoi] = useState<string | null>(null);
+const MOCK_VEHICLES: OwnedVehicle[] = [
+  { id: "v1", plate: "NEXUS-01", modelName: "Pfister Comet S2", coords: { x: 215.1, y: -810.2 }, stored: true },
+  { id: "v2", plate: "POLICE-76", modelName: "Vapid Stanier Cruiser", coords: { x: 425.1, y: -979.5 }, stored: false },
+];
 
-  const setWaypoint = (poi: LocationPoi) => {
-    const poiName = t(poi.nameKey) || poi.fallbackName;
-    fetchNui("setWaypoint", poi.coords);
-    setActivePoi(poi.id);
+const CATEGORY_FILTERS = [
+  { id: "all", label: "Minden", icon: MapPin },
+  { id: "saved", label: "Kedvencek", icon: Star },
+  { id: "vehicles", label: "Autóim", icon: Car },
+  { id: "police", label: "Rendőrség", icon: Shield },
+  { id: "ems", label: "Mentők", icon: HeartPulse },
+  { id: "mechanic", label: "Szerelő", icon: Wrench },
+  { id: "garage", label: "Garázs", icon: Building2 },
+  { id: "bank", label: "Bank", icon: Landmark },
+  { id: "shop", label: "Bolt", icon: ShoppingBag },
+  { id: "gas", label: "Benzinkút", icon: Fuel },
+];
+
+function validPoint<T extends { x?: unknown; y?: unknown }>(value: T | null | undefined): value is T & { x: number; y: number } {
+  return Boolean(value && Number.isFinite(Number(value.x)) && Number.isFinite(Number(value.y)));
+}
+
+function getCompassHeading(heading?: number): string {
+  if (heading == null || !Number.isFinite(heading)) return "É";
+  const normalized = ((heading % 360) + 360) % 360;
+  if (normalized >= 337.5 || normalized < 22.5) return "É";
+  if (normalized >= 22.5 && normalized < 67.5) return "ÉNy";
+  if (normalized >= 67.5 && normalized < 112.5) return "Ny";
+  if (normalized >= 112.5 && normalized < 157.5) return "DNy";
+  if (normalized >= 157.5 && normalized < 202.5) return "D";
+  if (normalized >= 202.5 && normalized < 247.5) return "DK";
+  if (normalized >= 247.5 && normalized < 292.5) return "K";
+  return "ÉK";
+}
+
+function calculateEta(meters: number | null): string {
+  if (meters == null || !Number.isFinite(meters) || meters <= 0) return "—";
+  const minutes = Math.ceil(meters / 850);
+  if (minutes < 1) return "< 1 perc";
+  if (minutes < 60) return `~${minutes} perc`;
+  const hours = Math.floor(minutes / 60);
+  const remMinutes = minutes % 60;
+  return `~${hours}ó ${remMinutes}p`;
+}
+
+export function MapsApp({ onBack }: { onBack: () => void }) {
+  const { t, notify, appPayload, openApp } = usePhone();
+  const [position, setPosition] = useState<GtaCoordinate | null>(null);
+  const [mapConfig, setMapConfig] = useState<NexusMapRuntimeConfig>(DEFAULT_NEXUS_MAP_CONFIG);
+  const [mapStyle, setMapStyle] = useState<NexusMapStyle>("render");
+  const [activeMarkerId, setActiveMarkerId] = useState<string | null>(null);
+  const [focusCenter, setFocusCenter] = useState<{ x: number; y: number } | null>(null);
+  const [customPin, setCustomPin] = useState<{ x: number; y: number; street?: string } | null>(null);
+  const [query, setQuery] = useState("");
+  const [selectedCategory, setSelectedCategory] = useState("all");
+  const [loading, setLoading] = useState(true);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [saveModalOpen, setSaveModalOpen] = useState(false);
+  const [saveNameInput, setSaveNameInput] = useState("");
+  const [activeWaypoint, setActiveWaypoint] = useState<{ x: number; y: number; name: string } | null>(null);
+  const [liveLocations, setLiveLocations] = useState<Record<string, LiveLocationPoint>>({});
+  const [vehicles, setVehicles] = useState<OwnedVehicle[]>(MOCK_VEHICLES);
+  const [savedLocations, setSavedLocations] = useState<SavedLocation[]>(() => {
+    try {
+      const stored = localStorage.getItem("nexus_saved_locations");
+      return stored ? JSON.parse(stored) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("nexus_saved_locations", JSON.stringify(savedLocations));
+    } catch {}
+  }, [savedLocations]);
+
+  const onPositionUpdate = useCallback((payload: GtaCoordinate & { ok?: boolean }) => {
+    if (payload && Number.isFinite(payload.x) && Number.isFinite(payload.y)) {
+      setPosition((previous) => ({ ...(previous || {}), ...payload }));
+      setLoading(false);
+    }
+  }, []);
+
+  const onLivePosition = useCallback((payload: LiveLocationPoint) => {
+    if (!payload?.sessionId || !validPoint(payload)) return;
+    setLiveLocations((previous) => ({
+      ...previous,
+      [payload.sessionId]: { ...previous[payload.sessionId], ...payload },
+    }));
+  }, []);
+
+  const onLiveEnded = useCallback((payload: { sessionId?: string; expiresAt?: number }) => {
+    if (!payload?.sessionId) return;
+    setLiveLocations((previous) => {
+      const existing = previous[payload.sessionId!];
+      if (!existing) return previous;
+      return {
+        ...previous,
+        [payload.sessionId!]: { ...existing, active: false, expiresAt: payload.expiresAt || existing.expiresAt },
+      };
+    });
+  }, []);
+
+  useNuiEvent<GtaCoordinate & { ok?: boolean }>("maps:updateCoords", onPositionUpdate);
+  useNuiEvent<GtaCoordinate & { ok?: boolean }>("maps:updatePosition", onPositionUpdate);
+  useNuiEvent<LiveLocationPoint>("maps:livePosition", onLivePosition);
+  useNuiEvent<{ sessionId?: string; expiresAt?: number }>("maps:liveShareEnded", onLiveEnded);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const boot = async () => {
+      const [cfgResult, location, liveResult] = await Promise.all([
+        fetchNui<Partial<NexusMapRuntimeConfig> & { ok?: boolean }>("maps:getConfig", {}),
+        fetchNui<GtaCoordinate & { ok?: boolean; mock?: boolean }>("maps:getCurrentLocation", {}).then((res) => (validPoint(res) ? res : fetchNui("Maps", { action: "getCurrentLocation" }))),
+        fetchNui<{ ok?: boolean; locations?: LiveLocationPoint[] }>("maps:getLiveLocations", {}),
+      ]);
+
+      if (cancelled) return;
+      if (cfgResult) {
+        const normalized = normalizeMapConfig(cfgResult);
+        setMapConfig(normalized);
+        setMapStyle(normalized.defaultStyle || "render");
+      }
+      if (location && validPoint(location)) {
+        setPosition(location);
+        void fetchNui("maps:startTracking", {});
+        void fetchNui("Maps", { action: "toggleUpdateCoords", toggle: true });
+      } else {
+        setPosition({ x: 215.1, y: -810.2, heading: 180, street: "San Andreas Ave", zone: "Pillbox Hill" });
+      }
+      if (Array.isArray(liveResult?.locations)) {
+        setLiveLocations(Object.fromEntries(liveResult.locations.filter((item) => item?.sessionId && validPoint(item)).map((item) => [item.sessionId, item])));
+      }
+      setLoading(false);
+    };
+
+    void boot();
+    return () => {
+      cancelled = true;
+      void fetchNui("maps:stopTracking", {});
+      void fetchNui("Maps", { action: "toggleUpdateCoords", toggle: false });
+    };
+  }, []);
+
+  useEffect(() => {
+    const payloadPoint = appPayload?.focusLocation;
+    if (!validPoint(payloadPoint)) return;
+    const markerId = typeof appPayload?.markerId === "string" ? appPayload.markerId : "external-focus";
+    setActiveMarkerId(markerId);
+    setFocusCenter({ x: Number(payloadPoint.x), y: Number(payloadPoint.y) });
+  }, [appPayload?.focusLocation?.x, appPayload?.focusLocation?.y, appPayload?.markerId]);
+
+  const liveLocationList = useMemo<LiveLocationPoint[]>(() => Object.keys(liveLocations).map((key) => liveLocations[key]).filter(Boolean), [liveLocations]);
+
+  const poiMarkers = useMemo<GtaMapMarker[]>(() => POIS.map((poi) => ({
+    id: poi.id,
+    x: poi.coords.x,
+    y: poi.coords.y,
+    label: poi.name,
+    tone: poi.tone,
+    kind: "poi",
+  })), []);
+
+  const savedMarkers = useMemo<GtaMapMarker[]>(() => savedLocations.map((item) => ({
+    id: `saved-${item.id}`,
+    x: item.x,
+    y: item.y,
+    label: item.name,
+    subtitle: "Kedvenc hely",
+    tone: "amber",
+    kind: "shared",
+  })), [savedLocations]);
+
+  const vehicleMarkers = useMemo<GtaMapMarker[]>(() => vehicles.map((v) => ({
+    id: `veh-${v.id}`,
+    x: v.coords.x,
+    y: v.coords.y,
+    label: `${v.modelName} (${v.plate})`,
+    subtitle: v.stored ? "Garázsban" : "Utcán parkol",
+    tone: "purple",
+    kind: "vehicle",
+  })), [vehicles]);
+
+  const liveMarkers = useMemo<GtaMapMarker[]>(() => liveLocationList
+    .filter((item) => validPoint(item))
+    .map((item) => ({
+      id: `live-${item.sessionId}`,
+      x: item.x,
+      y: item.y,
+      heading: item.heading,
+      label: item.ownerName || item.label || item.ownerNumber || "Élő helyzet",
+      subtitle: liveLocationActive(item) ? `Élő · ${liveLocationRemaining(item.expiresAt)}` : "Megosztás véget ért",
+      tone: liveLocationActive(item) ? "green" : "slate",
+      kind: "live",
+      active: liveLocationActive(item),
+    })), [liveLocationList]);
+
+  const customPinMarker = useMemo<GtaMapMarker | null>(() => {
+    if (!customPin) return null;
+    return {
+      id: "custom-pin",
+      x: customPin.x,
+      y: customPin.y,
+      label: customPin.street || "Megjelölt pont",
+      subtitle: `${customPin.x.toFixed(1)}, ${customPin.y.toFixed(1)}`,
+      tone: "blue",
+      kind: "shared",
+    };
+  }, [customPin]);
+
+  const markers = useMemo(() => [
+    ...poiMarkers,
+    ...savedMarkers,
+    ...vehicleMarkers,
+    ...liveMarkers,
+    ...(customPinMarker ? [customPinMarker] : []),
+  ], [poiMarkers, savedMarkers, vehicleMarkers, liveMarkers, customPinMarker]);
+
+  const selectedMarker = markers.find((marker) => marker.id === activeMarkerId) || null;
+  const selectedPoi = POIS.find((poi) => poi.id === activeMarkerId) || null;
+  const selectedSaved = savedLocations.find((item) => `saved-${item.id}` === activeMarkerId) || null;
+  const selectedVehicle = vehicles.find((v) => `veh-${v.id}` === activeMarkerId) || null;
+  const selectedLiveSessionId = activeMarkerId?.startsWith("live-") ? activeMarkerId.slice(5) : null;
+  const selectedLive = selectedLiveSessionId ? liveLocations[selectedLiveSessionId] : null;
+  const followTarget = selectedLive && liveLocationActive(selectedLive) ? { x: selectedLive.x, y: selectedLive.y } : null;
+
+  const filteredPois = useMemo(() => {
+    const value = query.trim().toLowerCase();
+    return POIS.filter((poi) => {
+      const matchesCat = selectedCategory === "all" || poi.category === selectedCategory;
+      const matchesQuery = !value || poi.name.toLowerCase().includes(value);
+      return matchesCat && matchesQuery;
+    });
+  }, [query, selectedCategory]);
+
+  const filteredSaved = useMemo(() => {
+    if (selectedCategory !== "all" && selectedCategory !== "saved") return [];
+    const value = query.trim().toLowerCase();
+    return savedLocations.filter((item) => !value || item.name.toLowerCase().includes(value));
+  }, [query, selectedCategory, savedLocations]);
+
+  const filteredVehicles = useMemo(() => {
+    if (selectedCategory !== "all" && selectedCategory !== "vehicles") return [];
+    const value = query.trim().toLowerCase();
+    return vehicles.filter((v) => !value || v.modelName.toLowerCase().includes(value) || v.plate.toLowerCase().includes(value));
+  }, [query, selectedCategory, vehicles]);
+
+  const routeTo = async (coords: { x: number; y: number }, name: string) => {
+    await fetchNui("maps:setWaypoint", coords);
+    setActiveWaypoint({ x: coords.x, y: coords.y, name });
+    const dist = gtaDistance(position, coords);
     notify({
       appId: "maps",
-      title: t("gpsRouteSet") || "GPS Útvonal beállítva",
-      body: t("locationMarkedOnMap", { name: poiName }) || `${poiName} megjelölve a térképen!`,
-      tile: "bg-app-green",
+      title: "GPS Útvonal Indítva",
+      body: `${name} • ${formatDistance(dist)} (${calculateEta(dist)})`,
+      tile: "bg-blue-600 text-white",
     });
   };
 
+  const clearRoute = async () => {
+    await fetchNui("maps:clearWaypoint", {});
+    setActiveWaypoint(null);
+    notify({
+      appId: "maps",
+      title: "GPS Útvonal Törölve",
+      body: "A célpont eltávolítva.",
+      tile: "bg-slate-800 text-white",
+    });
+  };
+
+  const cycleMapStyle = () => {
+    if (mapStyle === "render") setMapStyle("game");
+    else if (mapStyle === "game") setMapStyle("print");
+    else setMapStyle("render");
+  };
+
+  const getStyleLabel = (s: NexusMapStyle) => {
+    if (s === "render") return "Műhold";
+    if (s === "game") return "Radar";
+    return "Atlasz";
+  };
+
+  const handleSaveCurrentOrPin = () => {
+    const target = selectedMarker
+      ? { x: selectedMarker.x, y: selectedMarker.y, label: selectedMarker.label }
+      : customPin
+        ? { x: customPin.x, y: customPin.y, label: customPin.street }
+        : position
+          ? { x: position.x, y: position.y, label: locationLabel(position) }
+          : null;
+
+    if (!target) return;
+    setSaveNameInput(target.label || "Kedvenc Hely");
+    setSaveModalOpen(true);
+  };
+
+  const confirmSaveLocation = () => {
+    const name = saveNameInput.trim() || "Kedvenc Hely";
+    const target = selectedMarker
+      ? { x: selectedMarker.x, y: selectedMarker.y }
+      : customPin
+        ? { x: customPin.x, y: customPin.y }
+        : position
+          ? { x: position.x, y: position.y }
+          : null;
+
+    if (!target) return;
+    const newLocation: SavedLocation = {
+      id: `loc_${Date.now()}`,
+      name,
+      x: target.x,
+      y: target.y,
+      createdAt: Date.now(),
+    };
+    setSavedLocations((prev) => [newLocation, ...prev]);
+    setSaveModalOpen(false);
+    notify({
+      appId: "maps",
+      title: "Helyszín Elmentve",
+      body: `"${name}" hozzáadva a kedvencekhez.`,
+      tile: "bg-emerald-600 text-white",
+    });
+  };
+
+  const deleteSavedLocation = (id: string) => {
+    setSavedLocations((prev) => prev.filter((item) => item.id !== id));
+    if (activeMarkerId === `saved-${id}`) setActiveMarkerId(null);
+    notify({
+      appId: "maps",
+      title: "Kedvenc Törölve",
+      body: "A mentett hely eltávolításra került.",
+      tile: "bg-rose-600 text-white",
+    });
+  };
+
+  const handleShareInMessages = (coords: { x: number; y: number }, label: string) => {
+    openApp("messages", {
+      shareLocation: {
+        x: coords.x,
+        y: coords.y,
+        label,
+      },
+    });
+  };
+
+  const onMapClick = useCallback((coords: { x: number; y: number }) => {
+    setCustomPin({ x: coords.x, y: coords.y, street: "Kijelölt Pont" });
+    setActiveMarkerId("custom-pin");
+    setFocusCenter(null);
+  }, []);
+
+  const distanceToSelected = useMemo(() => {
+    if (!selectedMarker || !position) return null;
+    return gtaDistance(position, selectedMarker);
+  }, [selectedMarker, position]);
+
   return (
-    <AppScreen title={t("maps")} onBack={onBack}>
-      <div className="px-4 pb-6 space-y-4">
-        {/* Map Header Card */}
-        <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-app-ink/90 to-slate-900 p-4 text-white shadow-md">
-          <div className="flex items-center gap-3">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-app-green/20 text-app-green backdrop-blur">
-              <Navigation className="h-6 w-6 animate-pulse" />
+    <AppScreen title="Térkép" onBack={onBack} className="bg-slate-950 text-white font-sans">
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        {/* Full Viewport Map Canvas */}
+        <GtaMap
+          position={position}
+          center={focusCenter}
+          followTarget={followTarget}
+          markers={markers}
+          selectedMarkerId={activeMarkerId}
+          config={mapConfig}
+          style={mapStyle}
+          height="100%"
+          interactive
+          controls={false}
+          followPlayer={!activeMarkerId && !customPin}
+          smoothMotion
+          className="h-full w-full"
+          onStyleChange={setMapStyle}
+          onMarkerClick={(marker) => {
+            setActiveMarkerId(marker.id);
+            if (marker.kind !== "live") setFocusCenter({ x: marker.x, y: marker.y });
+          }}
+          onMapClick={onMapClick}
+        />
+
+        {/* 🌟 FUTURISTIC FLOATING TOP ISLAND BAR */}
+        <div className="pointer-events-none absolute left-3 right-3 top-3 z-[9950] space-y-1.5">
+          <div className="pointer-events-auto flex items-center gap-2 rounded-2xl border border-white/15 bg-slate-900/90 p-1.5 shadow-2xl backdrop-blur-2xl">
+            {/* Search Input */}
+            <div className="relative flex-1">
+              <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-sky-400" />
+              <input
+                value={query}
+                onFocus={() => setDrawerOpen(true)}
+                onChange={(event) => { setQuery(event.target.value); setDrawerOpen(true); }}
+                placeholder="Keresés..."
+                className="w-full bg-transparent py-1.5 pl-8 pr-7 text-[11px] font-semibold text-white outline-none placeholder:text-white/40"
+              />
+              {query && (
+                <button type="button" onClick={() => setQuery("")} className="absolute right-2 top-1/2 -translate-y-1/2 text-white/40 hover:text-white">
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
-            <div>
-              <h2 className="text-[16px] font-bold">{t("mapsHeaderTitle") || "Nexus GPS & Navigáció"}</h2>
-              <p className="text-[12px] text-slate-300">{t("mapsHeaderSubtitle") || "Válassz úti célt a kijelöléshez"}</p>
+
+            {/* Rotating Compass Badge */}
+            <div className="flex items-center gap-1.5 rounded-xl bg-sky-500/15 border border-sky-500/30 px-2.5 py-1 text-sky-300">
+              <Compass
+                className="h-3.5 w-3.5 transition-transform duration-300"
+                style={{ transform: `rotate(${position?.heading ? (360 - position.heading) % 360 : 0}deg)` }}
+              />
+              <span className="text-[10px] font-black tracking-widest">{getCompassHeading(position?.heading)}</span>
             </div>
+
+            {/* Map Layer Switcher Button */}
+            <button
+              type="button"
+              onClick={cycleMapStyle}
+              className="flex items-center gap-1 rounded-xl border border-purple-500/30 bg-purple-500/20 px-2.5 py-1 text-[9.5px] font-black text-purple-300 hover:bg-purple-500/30 active:scale-95 transition"
+              title="Váltás Műhold / Radar / Atlasz között"
+            >
+              <Layers className="h-3 w-3" />
+              <span>{getStyleLabel(mapStyle)}</span>
+            </button>
+          </div>
+
+          {/* Active GPS Waypoint Banner */}
+          {activeWaypoint && (
+            <div className="pointer-events-auto flex items-center justify-between rounded-xl border border-emerald-500/40 bg-gradient-to-r from-emerald-950/95 via-teal-950/95 to-slate-900/95 px-3 py-1.5 text-white shadow-2xl backdrop-blur-2xl">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-emerald-500/20 text-emerald-400">
+                  <Navigation className="h-3.5 w-3.5 fill-current animate-pulse" />
+                </div>
+                <span className="truncate text-[10.5px] font-black text-emerald-300">GPS: {activeWaypoint.name}</span>
+                <span className="text-[8.5px] font-bold text-white/70">({formatDistance(gtaDistance(position, activeWaypoint))})</span>
+              </div>
+              <button type="button" onClick={clearRoute} className="ml-2 rounded-lg bg-rose-500/20 border border-rose-500/30 px-2 py-0.5 text-[8.5px] font-bold text-rose-300 hover:bg-rose-500/30">Törlés</button>
+            </div>
+          )}
+
+          {/* Ultra-compact Category Pills */}
+          <div className="pointer-events-auto flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5">
+            {CATEGORY_FILTERS.map((cat) => {
+              const active = selectedCategory === cat.id;
+              const Icon = cat.icon;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => { setSelectedCategory(cat.id); setDrawerOpen(true); }}
+                  className={`flex shrink-0 items-center gap-1 rounded-xl border px-2.5 py-1 text-[9.5px] font-bold shadow-lg transition backdrop-blur-2xl active:scale-95 ${
+                    active
+                      ? "border-sky-400/50 bg-gradient-to-r from-sky-600 to-blue-600 text-white shadow-sky-500/30"
+                      : "border-white/10 bg-slate-900/85 text-white/75 hover:bg-white/10"
+                  }`}
+                >
+                  <Icon className="h-3 w-3" />
+                  {cat.label}
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        {/* POI List */}
-        <div className="space-y-2">
-          <h3 className="text-[12px] font-semibold uppercase tracking-wider text-muted-foreground px-1">
-            {t("importantLocations") || "Fontos Helyszínek"}
-          </h3>
-
-          {POIS.map((poi) => {
-            const Icon = poi.icon;
-            const isSelected = activePoi === poi.id;
-            const poiName = t(poi.nameKey) || poi.fallbackName;
-            return (
-              <div
-                key={poi.id}
-                className="flex items-center justify-between rounded-2xl bg-card p-3 border border-border shadow-sm hover:border-app-blue/50 transition-colors"
-              >
-                <div className="flex items-center gap-3">
-                  <div className={`flex h-10 w-10 items-center justify-center rounded-xl ${poi.color}`}>
-                    <Icon className="h-5 w-5" />
+        {/* 📱 MODERN FUTURISTIC GLASS GPRS PANEL SHEET */}
+        <div className="absolute bottom-2 left-2 right-2 z-[99999] pointer-events-auto">
+          {selectedMarker ? (
+            /* Selected Marker Card */
+            <div className="overflow-hidden rounded-[26px] border border-white/20 bg-slate-950/94 p-3 text-white shadow-2xl backdrop-blur-3xl transition-all duration-300 animate-in slide-in-from-bottom-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl border shadow-lg ${
+                    selectedSaved ? "bg-amber-500/20 border-amber-500/40 text-amber-300" :
+                    selectedVehicle ? "bg-purple-500/20 border-purple-500/40 text-purple-300" :
+                    selectedMarker.kind === "live" ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-300" :
+                    selectedPoi?.color || "bg-sky-500/20 border-sky-500/40 text-sky-300"
+                  }`}>
+                    {selectedSaved ? <Star className="h-5 w-5 fill-current" /> : selectedVehicle ? <Car className="h-5 w-5" /> : selectedMarker.kind === "live" ? <Radio className="h-5 w-5" /> : selectedPoi ? (() => { const Icon = selectedPoi.icon; return <Icon className="h-5 w-5" />; })() : <MapPin className="h-5 w-5" />}
                   </div>
-                  <div>
-                    <h4 className="text-[14px] font-semibold text-foreground">{poiName}</h4>
-                    <p className="text-[11px] text-muted-foreground">{t("gpsCoordinateSetting") || "GPS Koordináta beállítás"}</p>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[12px] font-black tracking-tight text-white">{selectedMarker.label || "Kijelölt Hely"}</p>
+                    <p className="text-[9px] font-bold text-white/60">
+                      <span className="text-sky-400 font-extrabold">{formatDistance(distanceToSelected)}</span> · <span className="text-emerald-400 font-extrabold">{calculateEta(distanceToSelected)}</span>
+                    </p>
                   </div>
                 </div>
 
+                {/* Right Action Buttons */}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void routeTo({ x: selectedMarker.x, y: selectedMarker.y }, selectedMarker.label || "Helyszín")}
+                    className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-600 via-sky-500 to-emerald-500 px-3.5 py-2 text-[10.5px] font-black text-white shadow-lg shadow-sky-500/30 hover:scale-105 active:scale-95 transition duration-200"
+                  >
+                    <Navigation className="h-3.5 w-3.5 fill-current animate-bounce-slow" /> GPS ÚTVONAL
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleShareInMessages({ x: selectedMarker.x, y: selectedMarker.y }, selectedMarker.label || "Helyszín")}
+                    className="grid h-9 w-9 place-items-center rounded-xl border border-white/15 bg-white/10 text-white hover:bg-white/20 active:scale-95 transition"
+                    title="Megosztás"
+                  >
+                    <Share2 className="h-4 w-4" />
+                  </button>
+
+                  <button type="button" onClick={() => { setActiveMarkerId(null); setCustomPin(null); }} className="rounded-full bg-white/10 p-1 text-white/50 hover:text-white">
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            /* Minimal Bottom Bar (Leaves 90% map clear!) */
+            <div className="flex items-center justify-between gap-2 rounded-full border border-white/15 bg-slate-950/92 px-3.5 py-2 text-white shadow-2xl backdrop-blur-2xl">
+              <button
+                type="button"
+                onClick={() => setDrawerOpen((val) => !val)}
+                className="flex items-center gap-2 text-[10.5px] font-extrabold text-white hover:text-sky-400 transition"
+              >
+                <MapPin className="h-4 w-4 text-sky-400" />
+                <span>Helyszínek ({POIS.length + savedLocations.length})</span>
+                {drawerOpen ? <ChevronDown className="h-3.5 w-3.5 text-white/50" /> : <ChevronUp className="h-3.5 w-3.5 text-white/50" />}
+              </button>
+
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setWaypoint(poi)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-semibold transition-all active:scale-95 ${
-                    isSelected
-                      ? "bg-app-green text-white shadow-md"
-                      : "bg-app-blue/10 text-app-blue hover:bg-app-blue/20"
-                  }`}
+                  onClick={() => setDrawerOpen(true)}
+                  className="flex items-center gap-1 rounded-xl bg-purple-500/20 border border-purple-500/30 px-2.5 py-1 text-[9.5px] font-black text-purple-300 hover:bg-purple-500/30 transition"
                 >
-                  {isSelected ? <Check className="h-3.5 w-3.5" /> : <MapPin className="h-3.5 w-3.5" />}
-                  <span>{isSelected ? (t("selected") || "Kijelölve") : (t("route") || "Útvonal")}</span>
+                  <Car className="h-3 w-3" /> Autóim
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveCurrentOrPin}
+                  className="grid h-8 w-8 place-items-center rounded-full border border-amber-500/30 bg-amber-500/20 text-amber-300 shadow-md hover:bg-amber-500/30 transition"
+                  title="Hely mentése"
+                >
+                  <Plus className="h-4 w-4" />
                 </button>
               </div>
-            );
-          })}
+            </div>
+          )}
         </div>
+
+        {/* 📱 EXPANDED POI LIST SHEET OVERLAY */}
+        {drawerOpen && (
+          <div className="absolute bottom-14 left-2 right-2 z-[99990] max-h-[58%] overflow-y-auto rounded-[28px] border border-white/20 bg-slate-950/96 p-3 text-white shadow-2xl backdrop-blur-3xl no-scrollbar space-y-2.5 transition-all animate-in slide-in-from-bottom-5">
+            <div className="mx-auto mb-1 h-1 w-10 rounded-full bg-white/20" />
+
+            {/* Owned Vehicles List */}
+            {filteredVehicles.length > 0 && (
+              <div className="rounded-2xl border border-purple-500/30 bg-purple-500/10 p-2 space-y-1">
+                <p className="px-1 text-[9.5px] font-black uppercase tracking-wider text-purple-300">Saját Járműveim (Find My Car)</p>
+                {filteredVehicles.map((veh) => (
+                  <div key={veh.id} className="flex items-center justify-between rounded-xl bg-white/5 p-2 border border-white/10">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[11px] font-black text-white">{veh.modelName}</p>
+                      <p className="text-[8.5px] font-bold text-white/50">Rendszám: <span className="text-purple-300 font-black">{veh.plate}</span></p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void routeTo(veh.coords, `${veh.modelName} (${veh.plate})`);
+                        setDrawerOpen(false);
+                      }}
+                      className="flex items-center gap-1 rounded-xl bg-purple-600 px-3 py-1.5 text-[9.5px] font-black text-white shadow-sm active:scale-95 transition shrink-0"
+                    >
+                      <Navigation className="h-3 w-3 fill-current" /> GPS
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Saved Locations */}
+            {filteredSaved.length > 0 && (
+              <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-2 space-y-1">
+                <p className="px-1 text-[9.5px] font-black uppercase tracking-wider text-amber-300">Kedvenc Helyek</p>
+                {filteredSaved.map((item) => (
+                  <div key={item.id} className="flex items-center justify-between rounded-xl bg-white/5 p-2 border border-white/10">
+                    <button
+                      type="button"
+                      onClick={() => { setActiveMarkerId(`saved-${item.id}`); setFocusCenter({ x: item.x, y: item.y }); setDrawerOpen(false); }}
+                      className="flex flex-1 items-center gap-2 text-left min-w-0"
+                    >
+                      <div className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-amber-500/20 text-amber-300"><Star className="h-3.5 w-3.5 fill-current" /></div>
+                      <div className="min-w-0 flex-1"><p className="truncate text-[10.5px] font-black text-white">{item.name}</p><p className="text-[8.5px] font-bold text-white/50">{formatDistance(gtaDistance(position, item))}</p></div>
+                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void routeTo({ x: item.x, y: item.y }, item.name);
+                          setDrawerOpen(false);
+                        }}
+                        className="flex items-center gap-1 rounded-xl bg-blue-600 px-2.5 py-1.5 text-[9px] font-black text-white shadow active:scale-95 transition"
+                      >
+                        <Navigation className="h-3 w-3 fill-current" /> GPS
+                      </button>
+                      <button type="button" onClick={() => deleteSavedLocation(item.id)} className="p-1 text-white/40 hover:text-rose-400"><Trash2 className="h-3.5 w-3.5" /></button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* POI List */}
+            <div className="space-y-1">
+              <p className="px-2 text-[9.5px] font-black uppercase tracking-wider text-white/40">Gyakori Helyszínek</p>
+              {filteredPois.map((poi) => {
+                const Icon = poi.icon;
+                const selected = activeMarkerId === poi.id;
+                return (
+                  <div
+                    key={poi.id}
+                    className={`flex w-full items-center justify-between rounded-xl border p-2 text-left transition ${selected ? "border-sky-500/50 bg-sky-500/20" : "border-white/10 bg-white/5 hover:bg-white/10"}`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveMarkerId(poi.id);
+                        setFocusCenter(poi.coords);
+                        setDrawerOpen(false);
+                      }}
+                      className="flex flex-1 items-center gap-2.5 min-w-0 text-left"
+                    >
+                      <div className={`grid h-8 w-8 shrink-0 place-items-center rounded-xl border ${poi.badgeBg}`}><Icon className="h-4 w-4" /></div>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-[10.5px] font-black text-white">{poi.name}</p>
+                        <p className="text-[8.5px] font-bold text-white/45">{formatDistance(gtaDistance(position, poi.coords))} · {calculateEta(gtaDistance(position, poi.coords))}</p>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void routeTo(poi.coords, poi.name);
+                        setDrawerOpen(false);
+                      }}
+                      className="flex items-center gap-1 rounded-xl bg-gradient-to-r from-blue-600 via-sky-500 to-emerald-500 px-3 py-1.5 text-[9.5px] font-black text-white shadow-md active:scale-95 transition shrink-0"
+                    >
+                      <Navigation className="h-3 w-3 fill-current" /> GPS
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Save Location Modal */}
+        {saveModalOpen && (
+          <div className="absolute inset-0 z-[100000] flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-md">
+            <div className="w-full max-w-[285px] rounded-3xl border border-white/20 bg-slate-900 p-4 text-white shadow-2xl animate-in zoom-in-95">
+              <h3 className="text-[14px] font-black text-white">Helyszín Mentése Kedvencként</h3>
+              <p className="mt-1 text-[10.5px] font-semibold text-white/60">Adjon meg egy egyedi nevet a helyszínnek:</p>
+              <input
+                value={saveNameInput}
+                onChange={(e) => setSaveNameInput(e.target.value)}
+                placeholder="Pl. Saját Lakás, Széf, Találka..."
+                className="mt-3 w-full rounded-xl border border-white/15 bg-slate-950 px-3 py-2 text-[11.5px] font-bold text-white outline-none focus:border-sky-500"
+                autoFocus
+              />
+              <div className="mt-4 flex items-center gap-2">
+                <button type="button" onClick={() => setSaveModalOpen(false)} className="flex-1 rounded-xl bg-white/10 py-2.5 text-[10.5px] font-extrabold text-white/70 hover:bg-white/20 transition">Mégse</button>
+                <button type="button" onClick={confirmSaveLocation} className="flex-1 rounded-xl bg-gradient-to-r from-blue-600 to-sky-500 py-2.5 text-[10.5px] font-extrabold text-white transition shadow-md">Mentés</button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </AppScreen>
   );

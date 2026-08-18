@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { PhoneDevice } from "./PhoneDevice";
 import { HiddenPhonePeek } from "./HiddenPhonePeek";
@@ -26,6 +26,59 @@ import {
   type HiddenPhonePeekConfig,
 } from "@/phone/config";
 
+const secondaryMessageGroupKey = (data: SecondaryPhonePeekPayload | null | undefined) => {
+  if (!data || data.kind !== "notification") return null;
+  const appId = String(data.appId || "").toLowerCase();
+  const payload = (data.payload || {}) as any;
+  if (appId !== "messages" && appId !== "sms" && appId !== "chat" && !payload.convId && !payload.conversationId) return null;
+  const thread = payload.notificationGroupKey || payload.convId || payload.conversationId || payload.number || data.title;
+  return thread ? `${data.deviceId}:${String(thread)}` : null;
+};
+
+const secondaryMessageLines = (data: SecondaryPhonePeekPayload) => {
+  const payload = (data.payload || {}) as any;
+  const raw = Array.isArray(payload.messageLines) ? payload.messageLines : [];
+  if (raw.length > 0) {
+    return raw
+      .map((line: any) => ({ id: line?.id ? String(line.id) : undefined, text: String(line?.text ?? line?.body ?? "").trim(), time: line?.time ? String(line.time) : undefined }))
+      .filter((line: { text: string }) => line.text.length > 0);
+  }
+  return data.body ? [{ id: data.id, text: data.body, time: undefined }] : [];
+};
+
+const mergeSecondaryMessageNotification = (existing: SecondaryPhonePeekPayload, incoming: SecondaryPhonePeekPayload): SecondaryPhonePeekPayload => {
+  const seen = new Set<string>();
+  const lines: Array<{ id?: string; text: string; time?: string }> = [];
+  for (const line of [...secondaryMessageLines(existing), ...secondaryMessageLines(incoming)]) {
+    const key = line.id ? `id:${line.id}` : `text:${line.time || ""}:${line.text}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    lines.push(line);
+  }
+  const visible = lines.slice(-6);
+  return {
+    ...existing,
+    ...incoming,
+    id: existing.id || incoming.id,
+    body: visible[visible.length - 1]?.text || incoming.body || existing.body,
+    payload: {
+      ...((existing.payload || {}) as any),
+      ...((incoming.payload || {}) as any),
+      notificationGroupKey:
+        (incoming.payload as any)?.notificationGroupKey
+        || (existing.payload as any)?.notificationGroupKey
+        || (incoming.payload as any)?.convId
+        || (existing.payload as any)?.convId
+        || (incoming.payload as any)?.number
+        || (existing.payload as any)?.number
+        || incoming.title
+        || existing.title,
+      messageLines: visible,
+      messageCount: lines.length,
+    },
+  };
+};
+
 function PhoneAppContent() {
   const { frameId, setLocale, setFrameId, setAllowFrameChange, phoneScale } = useSettingsStore();
   const { setPhoneNumber, activeDeviceId, openApp } = usePhoneCoreStore();
@@ -42,6 +95,8 @@ function PhoneAppContent() {
   const [cameraOrientation, setCameraOrientation] = useState<"portrait" | "landscape">("portrait");
   const [peekConfig, setPeekConfig] = useState<HiddenPhonePeekConfig>(DEFAULT_HIDDEN_PEEK_CONFIG);
   const [secondaryPeek, setSecondaryPeek] = useState<SecondaryPhonePeekPayload | null>(null);
+  const secondaryNotificationTimerRef = useRef<number | null>(null);
+  const pendingSecondaryNotificationRef = useRef<SecondaryPhonePeekPayload | null>(null);
   const isFiveM = isFiveMEnv();
   const isFiveMBuild = isFiveMBuildMode();
   const activeFrame = getFrame(frameId);
@@ -103,22 +158,101 @@ function PhoneAppContent() {
     if (!data || typeof data !== "object") return;
     setPeekConfig((current) => ({ ...current, ...data }));
   });
+  const clearSecondaryNotificationTimer = () => {
+    if (secondaryNotificationTimerRef.current !== null) {
+      window.clearTimeout(secondaryNotificationTimerRef.current);
+      secondaryNotificationTimerRef.current = null;
+    }
+  };
+
   useNuiEvent<SecondaryPhonePeekPayload>("phone:secondaryNotification", (data) => {
     if (!data?.deviceId || !data?.phoneId) return;
-    setSecondaryPeek((current) => current?.kind === "call" ? current : { ...data, kind: "notification" });
+
+    clearSecondaryNotificationTimer();
+    let notification: SecondaryPhonePeekPayload = { ...data, kind: "notification" as const };
+    const incomingGroup = secondaryMessageGroupKey(notification);
+    const pending = pendingSecondaryNotificationRef.current;
+    if (incomingGroup && pending && secondaryMessageGroupKey(pending) === incomingGroup) {
+      notification = mergeSecondaryMessageNotification(pending, notification);
+    }
+    pendingSecondaryNotificationRef.current = notification;
+
+    const delay = data.callId ? 700 : 0;
+    secondaryNotificationTimerRef.current = window.setTimeout(() => {
+      const next = pendingSecondaryNotificationRef.current;
+      if (!next) return;
+      setSecondaryPeek((current) => {
+        if (current?.kind === "call") return current;
+        const currentGroup = secondaryMessageGroupKey(current);
+        const nextGroup = secondaryMessageGroupKey(next);
+        if (current && currentGroup && nextGroup && currentGroup === nextGroup) {
+          return mergeSecondaryMessageNotification(current, next);
+        }
+        return next;
+      });
+      pendingSecondaryNotificationRef.current = null;
+      secondaryNotificationTimerRef.current = null;
+    }, delay);
   });
+
+  useNuiEvent<{ callId?: string }>("phone:secondaryCallStarting", () => {
+    clearSecondaryNotificationTimer();
+    pendingSecondaryNotificationRef.current = null;
+    setSecondaryPeek((current) => current?.kind === "notification" ? null : current);
+  });
+
   useNuiEvent<SecondaryPhonePeekPayload>("phone:secondaryCall", (data) => {
     if (!data?.deviceId || !data?.phoneId || !data?.callId) return;
+    clearSecondaryNotificationTimer();
+    pendingSecondaryNotificationRef.current = null;
+    // A legujabb authoritative incoming call felulir minden stale peeket.
     setSecondaryPeek({ ...data, kind: "call" });
   });
-  useNuiEvent<{ callId?: string; deviceId?: string }>("phone:secondaryCallEnded", (data) => {
+  useNuiEvent<{ callId?: string; deviceId?: string; phoneId?: string }>("phone:secondaryCallEnded", (data) => {
     setSecondaryPeek((current) => {
       if (!current || current.kind !== "call") return current;
-      if (data?.callId && current.callId !== data.callId) return current;
+
+      // A callId a hivas authoritative azonositója. Ugyanazon player ket sajat
+      // fizikai telefonja kozott a caller/callee deviceId elterhet, mikozben
+      // ugyanahhoz az egy hivasahoz tartoznak. Ha a callId egyezik, a peeket
+      // mindig zarjuk. Device/phone ellenorzest csak callId nelkuli fallbacknel
+      // hasznalunk.
+      if (data?.callId) {
+        return current.callId === data.callId ? null : current;
+      }
       if (data?.deviceId && current.deviceId !== data.deviceId) return current;
+      if (data?.phoneId && current.phoneId !== data.phoneId) return current;
       return null;
     });
   });
+  useNuiEvent<{ callId?: string; deviceId?: string; phoneId?: string; requestId?: string }>("phone:callUiReset", (data) => {
+    const pending = pendingSecondaryNotificationRef.current;
+    const pendingBelongsToCall = Boolean(
+      pending
+        && data?.callId
+        && pending.callId
+        && String(pending.callId) === String(data.callId),
+    );
+
+    // Never let a delayed reset from call A delete a notification/peek that already
+    // belongs to a newer call B or to an unrelated message notification.
+    if (pendingBelongsToCall) {
+      clearSecondaryNotificationTimer();
+      pendingSecondaryNotificationRef.current = null;
+    }
+
+    setSecondaryPeek((current) => {
+      if (!current) return null;
+      if (!data?.callId) return current.kind === "call" ? null : current;
+      return current.kind === "call" && current.callId === data.callId ? null : current;
+    });
+  });
+
+  useEffect(() => () => {
+    clearSecondaryNotificationTimer();
+    pendingSecondaryNotificationRef.current = null;
+  }, []);
+
   useNuiEvent<{ deviceId?: string }>("phone:deviceReady", (data) => {
     if (!data?.deviceId) return;
     setSecondaryPeek((current) => current?.deviceId === data.deviceId ? null : current);
@@ -270,15 +404,18 @@ function PhoneAppContent() {
               <div
                 style={{
                   opacity: isCaptureHidden ? 0 : 1,
+                  zoom: phoneScale / 100,
                   transform: cameraOrientation === "landscape"
-                    ? `translate(${-landscapeOffset}px, ${landscapeOffset}px) rotate(90deg) scale(${phoneScale / 100})`
-                    : `scale(${phoneScale / 100})`,
+                    ? `translate(${-landscapeOffset}px, ${landscapeOffset}px) rotate(90deg) translateZ(0)`
+                    : "translateZ(0)",
                   transformOrigin: cameraOrientation === "landscape" ? "center" : "bottom right",
                   marginRight: 0,
                   marginBottom: 0,
                   transition: cameraOrientation === "landscape"
                     ? "opacity 0.04s ease, transform 0.3s ease, margin 0.3s ease"
-                    : "opacity 0.04s ease"
+                    : "opacity 0.04s ease",
+                  backfaceVisibility: "hidden",
+                  WebkitFontSmoothing: "antialiased",
                 }}
               >
                 <PhoneDevice key={activeDeviceId ?? "fivem-device"} />
@@ -373,15 +510,18 @@ function PhoneAppContent() {
           >
             <div
               style={{
+                zoom: phoneScale / 100,
                 transform: cameraOrientation === "landscape"
-                  ? `rotate(90deg) scale(${phoneScale / 100})`
-                  : `scale(${phoneScale / 100})`,
+                  ? `rotate(90deg) translateZ(0)`
+                  : "translateZ(0)",
                 transformOrigin: cameraOrientation === "landscape" ? "center" : "bottom right",
                 marginRight: cameraOrientation === "landscape" ? landscapeOffset : 0,
                 marginBottom: cameraOrientation === "landscape" ? landscapeOffset : 0,
                 transition: cameraOrientation === "landscape"
                   ? "transform 0.3s ease, margin 0.3s ease"
                   : undefined,
+                backfaceVisibility: "hidden",
+                WebkitFontSmoothing: "antialiased",
               }}
             >
               <PhoneDevice key={activeDeviceId ?? "preview-device"} />

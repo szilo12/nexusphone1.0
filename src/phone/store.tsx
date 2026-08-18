@@ -183,6 +183,7 @@ export function usePhone() {
       setConversations: messages.setConversations,
       sendMessage: messages.sendMessage,
       startConversation: messages.startConversation,
+      ensureConversation: messages.ensureConversation,
       startGroupConversation: messages.startGroupConversation,
       markRead: messages.markRead,
       addReaction: messages.addReaction,

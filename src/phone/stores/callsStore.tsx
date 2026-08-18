@@ -9,11 +9,13 @@ const now = () =>
   new Date().toLocaleTimeString("hu-HU", { hour: "2-digit", minute: "2-digit" });
 
 const uid = () => Math.random().toString(36).slice(2, 10);
+const callRequestUid = () => `callreq-${Date.now()}-${uid()}`;
 
 type CallEventPayload = {
   deviceId?: string;
   phoneId?: string;
   callId?: string;
+  requestId?: string;
   status?: CallState["status"];
   reason?: string;
   number?: string;
@@ -83,6 +85,7 @@ export function CallsProvider({ children }: { children: ReactNode }) {
         ? {
             ...current,
             callId: payload?.callId ?? current.callId,
+            requestId: payload?.requestId ?? current.requestId,
             voiceProvider: payload?.voiceProvider ?? current.voiceProvider,
             answered: true,
             status: "active",
@@ -117,6 +120,7 @@ export function CallsProvider({ children }: { children: ReactNode }) {
     setCallState({
       active: true,
       callId: data?.callId,
+      requestId: data?.requestId || data?.callId,
       number,
       name: data?.name || data?.callerName || number,
       incoming: true,
@@ -139,6 +143,9 @@ export function CallsProvider({ children }: { children: ReactNode }) {
 
   useNuiEvent<CallEventPayload>("callStatus", (data) => {
     if (!data || !matchesActiveDevice(data)) return;
+    const current = callStateRef.current;
+    if (current?.requestId && data.requestId && String(current.requestId) !== String(data.requestId)) return;
+    if (current?.callId && data.callId && String(current.callId) !== String(data.callId)) return;
     addHistoryRecord(data.record);
     if (data.status === "ended") {
       setCallState(null);
@@ -157,6 +164,7 @@ export function CallsProvider({ children }: { children: ReactNode }) {
       return {
         ...base,
         callId: data.callId ?? base.callId,
+        requestId: data.requestId ?? base.requestId,
         name: data.name ?? base.name,
         number: data.number ?? base.number,
         status: data.status ?? base.status,
@@ -179,14 +187,28 @@ export function CallsProvider({ children }: { children: ReactNode }) {
     });
   });
 
+  useNuiEvent<CallEventPayload>("phone:callUiReset", (data) => {
+    const current = callStateRef.current;
+    if (!current) return;
+
+    // requestId is the generation token while a new outgoing call is still waiting
+    // for its server callId. An old termination must never clear that newer call.
+    if (current.requestId && data?.requestId && String(current.requestId) !== String(data.requestId)) return;
+    if (current.callId && data?.callId && String(current.callId) !== String(data.callId)) return;
+    if (!current.callId && current.requestId && !data?.requestId) return;
+    setCallState(null);
+  });
+
   useNuiEvent<CallEventPayload>("endCall", (data) => {
     const current = callStateRef.current;
-    const sameCall = Boolean(
-      current
-        && (!data?.callId || !current.callId || String(data.callId) === String(current.callId)),
-    );
-    if (!matchesActiveDevice(data) && !sameCall) return;
-    if (current?.callId && data?.callId && String(current.callId) !== String(data.callId)) return;
+    if (!current) {
+      addHistoryRecord(data?.record);
+      return;
+    }
+    if (current.requestId && data?.requestId && String(current.requestId) !== String(data.requestId)) return;
+    if (current.callId && data?.callId && String(current.callId) !== String(data.callId)) return;
+    if (!current.callId && current.requestId && !data?.requestId) return;
+    if (!matchesActiveDevice(data) && !data?.callId && !data?.requestId) return;
     addHistoryRecord(data?.record);
     setCallState(null);
   });
@@ -202,8 +224,10 @@ export function CallsProvider({ children }: { children: ReactNode }) {
 
   const startCall = useCallback((number: string, name?: string) => {
     const requestDevice = activeDeviceRef.current;
+    const requestId = callRequestUid();
     setCallState({
       active: true,
+      requestId,
       number,
       name: name ?? number,
       incoming: false,
@@ -214,6 +238,7 @@ export function CallsProvider({ children }: { children: ReactNode }) {
 
     if (isFiveMEnv()) {
       void fetchNui<{ ok?: boolean; error?: string }>("startCall", {
+        requestId,
         number,
         name,
         deviceId: requestDevice?.deviceId,
@@ -222,7 +247,9 @@ export function CallsProvider({ children }: { children: ReactNode }) {
         if (activeDeviceRef.current?.deviceId !== requestDevice?.deviceId) return;
         if (result?.ok === false) {
           setCallState((current) =>
-            current ? { ...current, status: "failed", reason: result.error || "call_failed" } : current,
+            current?.requestId === requestId
+              ? { ...current, status: "failed", reason: result.error || "call_failed" }
+              : current,
           );
         }
       });
@@ -234,6 +261,7 @@ export function CallsProvider({ children }: { children: ReactNode }) {
     if (isFiveMEnv()) {
       void fetchNui("answerCall", {
         callId: callState?.callId,
+        requestId: callState?.requestId,
         deviceId: activeDeviceRef.current?.deviceId,
         phoneId: activeDeviceRef.current?.phoneId,
       });
@@ -250,6 +278,7 @@ export function CallsProvider({ children }: { children: ReactNode }) {
       setCallState(null);
       void fetchNui("endCall", {
         callId: endingCall?.callId,
+        requestId: endingCall?.requestId,
         deviceId: activeDeviceRef.current?.deviceId,
         phoneId: activeDeviceRef.current?.phoneId,
       });

@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useIsPreview } from "@/phone/previewContext";
 import {
   SquarePen,
@@ -14,12 +14,24 @@ import {
   CheckCheck,
   Paperclip,
   X,
+  Phone,
+  Navigation,
+  Radio,
+  Map as MapIcon,
 } from "lucide-react";
 import { usePhone } from "@/phone/store";
 import { AppScreen } from "../AppScreen";
-import { formatPhoneNumber } from "@/phone/phoneNumber";
+import { formatPhoneNumber, phoneDigits } from "@/phone/phoneNumber";
 import { StatusBar } from "../StatusBar";
 import type { ChatMessage } from "@/phone/types";
+import { fetchNui } from "@/lib/nui";
+import { useNuiEvent } from "@/hooks/useNuiEvent";
+import { GtaMap } from "../maps/GtaMap";
+import type { GtaCoordinate } from "@/phone/maps/coordinates";
+import { locationLabel } from "@/phone/maps/coordinates";
+import { DEFAULT_NEXUS_MAP_CONFIG, normalizeMapConfig, type NexusMapRuntimeConfig } from "@/phone/maps/config";
+import type { LiveLocationPoint } from "@/phone/maps/liveLocation";
+import { liveLocationActive, liveLocationRemaining } from "@/phone/maps/liveLocation";
 
 const EMOJIS = ["❤️", "👍", "😂", "😮", "😢", "🔥"];
 
@@ -30,6 +42,7 @@ export function MessagesApp({ onBack }: { onBack: () => void }) {
     contacts,
     sendMessage,
     startConversation,
+    ensureConversation,
     startGroupConversation,
     markRead,
     addReaction,
@@ -39,6 +52,9 @@ export function MessagesApp({ onBack }: { onBack: () => void }) {
     notifications,
     setNotifications,
     clearAppBadge,
+    startCall,
+    notify,
+    openApp,
   } = usePhone();
 
   const [openId, setOpenId] = useState<string | null>(() => {
@@ -97,6 +113,42 @@ export function MessagesApp({ onBack }: { onBack: () => void }) {
   const [groupName, setGroupName] = useState("");
   const [selectedGroupContacts, setSelectedGroupContacts] = useState<string[]>([]);
   const [query, setQuery] = useState("");
+  const messageInputRef = useRef<HTMLInputElement>(null);
+
+  // Calls -> Messages deep link. Opening a phone number from the Calls app
+  // immediately resolves/creates the correct direct conversation without
+  // forcing the player to type the number again.
+  useEffect(() => {
+    const requestedNumber = typeof appPayload?.number === "string" ? appPayload.number.trim() : "";
+    const requestedConvId = typeof appPayload?.convId === "string" ? appPayload.convId : "";
+
+    if (requestedConvId) {
+      const existing = conversations.find((conversation) =>
+        conversation.id === requestedConvId || conversation.convId === requestedConvId,
+      );
+      if (existing) setOpenId(existing.id);
+      return;
+    }
+
+    if (!requestedNumber) return;
+
+    const contact = contacts.find(
+      (item) => phoneDigits(item.number) === phoneDigits(requestedNumber),
+    );
+    const displayName =
+      (typeof appPayload?.name === "string" && appPayload.name.trim()) ||
+      contact?.name ||
+      requestedNumber;
+
+    const conversationId = ensureConversation(requestedNumber, displayName);
+    setComposing(false);
+    setGroupComposing(false);
+    setOpenId(conversationId);
+
+    if (appPayload?.focusComposer !== false) {
+      window.setTimeout(() => messageInputRef.current?.focus(), 60);
+    }
+  }, [appPayload?.convId, appPayload?.number, appPayload?.name, appPayload?.focusComposer]);
 
   // Rich attachments states
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
@@ -104,8 +156,115 @@ export function MessagesApp({ onBack }: { onBack: () => void }) {
   const [attachType, setAttachType] = useState<"image" | "location" | "contact" | null>(null);
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   const [reactionMsgId, setReactionMsgId] = useState<string | null>(null);
+  const [mapConfig, setMapConfig] = useState<NexusMapRuntimeConfig>(DEFAULT_NEXUS_MAP_CONFIG);
+  const [liveLocations, setLiveLocations] = useState<Record<string, LiveLocationPoint>>({});
+
+  useNuiEvent<LiveLocationPoint>("maps:livePosition", (payload) => {
+    if (!payload?.sessionId || !Number.isFinite(payload.x) || !Number.isFinite(payload.y)) return;
+    setLiveLocations((previous) => ({ ...previous, [payload.sessionId]: { ...previous[payload.sessionId], ...payload } }));
+  });
+
+  useNuiEvent<{ sessionId?: string; expiresAt?: number }>("maps:liveShareEnded", (payload) => {
+    if (!payload?.sessionId) return;
+    setLiveLocations((previous) => {
+      const existing = previous[payload.sessionId!];
+      if (!existing) return previous;
+      return { ...previous, [payload.sessionId!]: { ...existing, active: false, expiresAt: payload.expiresAt || existing.expiresAt } };
+    });
+  });
+
+  useEffect(() => {
+    let active = true;
+    void fetchNui<{ ok?: boolean; locations?: LiveLocationPoint[] }>("maps:getLiveLocations", {}).then((result) => {
+      if (!active || !Array.isArray(result?.locations)) return;
+      setLiveLocations(Object.fromEntries(result.locations.filter((item) => item?.sessionId && Number.isFinite(item.x) && Number.isFinite(item.y)).map((item) => [item.sessionId, item])));
+    });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    let activeRequest = true;
+    void fetchNui<Partial<NexusMapRuntimeConfig> & { ok?: boolean }>("maps:getConfig", {}).then((result) => {
+      if (activeRequest && result) setMapConfig(normalizeMapConfig(result));
+    });
+    return () => { activeRequest = false; };
+  }, []);
+
+  const sendCurrentLocation = async (conversationId: string) => {
+    const location = await fetchNui<GtaCoordinate & { ok?: boolean }>("maps:getCurrentLocation", {});
+    if (!location || !Number.isFinite(location.x) || !Number.isFinite(location.y)) {
+      notify({ appId: "messages", title: "GPS hiba", body: "A jelenlegi helyzet nem kérhető le.", tile: "bg-app-red" });
+      return;
+    }
+
+    const label = locationLabel(location);
+    sendMessage(conversationId, {
+      type: "location",
+      text: `📍 ${label}`,
+      locationData: { x: location.x, y: location.y, label },
+    });
+    setAttachMenuOpen(false);
+    notify({ appId: "messages", title: "Helyzet elküldve", body: label, tile: "bg-app-blue" });
+  };
+
+  const sendLiveLocation = async (conversation: (typeof conversations)[number]) => {
+    if (!mapConfig.liveShareEnabled) {
+      notify({ appId: "messages", title: "Élő helyzet", body: "Az élő helyzetmegosztás ki van kapcsolva.", tile: "bg-app-red" });
+      return;
+    }
+
+    const location = await fetchNui<GtaCoordinate & { ok?: boolean }>("maps:getCurrentLocation", {});
+    if (!location || !Number.isFinite(location.x) || !Number.isFinite(location.y)) {
+      notify({ appId: "messages", title: "GPS hiba", body: "A jelenlegi helyzet nem kérhető le.", tile: "bg-app-red" });
+      return;
+    }
+
+    const targetNumbers = conversation.members?.length
+      ? conversation.members.map((member) => member.phone_number).filter(Boolean)
+      : [conversation.number].filter(Boolean);
+    if (!targetNumbers.length) return;
+
+    const sessionId = `live-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const expiresAt = Date.now() + mapConfig.liveShareDuration * 1000;
+    const label = locationLabel(location);
+    const result = await fetchNui<{ ok?: boolean; error?: string }>("maps:startLiveShare", {
+      sessionId,
+      targetNumbers,
+      duration: mapConfig.liveShareDuration,
+      label,
+    });
+
+    if (result?.ok === false) {
+      notify({ appId: "messages", title: "Élő helyzet", body: "Az élő megosztás nem indítható el.", tile: "bg-app-red" });
+      return;
+    }
+
+    sendMessage(conversation.id, {
+      type: "location",
+      text: `📡 Élő helyzet · ${Math.ceil(mapConfig.liveShareDuration / 60)} perc`,
+      locationData: { x: location.x, y: location.y, label },
+      liveLocationData: {
+        sessionId,
+        label,
+        expiresAt,
+        active: true,
+        last: { x: location.x, y: location.y, z: location.z, heading: location.heading, label },
+      },
+    });
+    setLiveLocations((previous) => ({
+      ...previous,
+      [sessionId]: { sessionId, x: location.x, y: location.y, z: location.z, heading: location.heading, label, active: true, expiresAt, updatedAt: Date.now() },
+    }));
+    setAttachMenuOpen(false);
+    notify({ appId: "messages", title: "Élő helyzet megosztva", body: `${Math.ceil(mapConfig.liveShareDuration / 60)} percig frissül.`, tile: "bg-app-green" });
+  };
 
   const active = conversations.find((c) => c.id === openId) ?? null;
+  const activeContact = useMemo(() => {
+    if (!active || active.isGroup) return undefined;
+    return contacts.find((contact) => phoneDigits(contact.number) === phoneDigits(active.number));
+  }, [active?.id, active?.number, active?.isGroup, contacts]);
+  const activeDisplayName = activeContact?.name || active?.name || active?.number || "";
 
   // --- Beszélgetés nézet ---
   if (active) {
@@ -126,22 +285,46 @@ export function MessagesApp({ onBack }: { onBack: () => void }) {
             <ChevronLeft className="h-6 w-6 text-app-blue" />
           </button>
           <span className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-muted-foreground/50 to-muted-foreground/80 text-[12px] font-semibold text-primary-foreground shadow-sm">
-            {active.isGroup ? <Users className="h-4 w-4" /> : active.name.slice(0, 2).toUpperCase()}
+            {active.isGroup ? <Users className="h-4 w-4" /> : activeDisplayName.slice(0, 2).toUpperCase()}
           </span>
           <div className="flex-1 min-w-0">
-            <p className="text-[15px] font-semibold text-foreground truncate">{active.name}</p>
-            {active.isGroup && (
+            <p className="text-[15px] font-semibold text-foreground truncate">{activeDisplayName}</p>
+            {active.isGroup ? (
               <p className="text-[11px] text-muted-foreground truncate">
                 {active.members?.length || 0} {t("members") || "tag"}
               </p>
+            ) : (
+              activeDisplayName !== active.number && (
+                <p className="text-[11px] text-muted-foreground truncate">{active.number}</p>
+              )
             )}
           </div>
+          {!active.isGroup && active.number && (
+            <button
+              type="button"
+              aria-label={t("call") || "Hívás"}
+              title={t("call") || "Hívás"}
+              onClick={() => startCall(active.number, activeDisplayName)}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-app-green text-white shadow-sm transition-transform active:scale-95"
+            >
+              <Phone className="h-4.5 w-4.5" />
+            </button>
+          )}
         </div>
 
         {/* Message list */}
         <div className="flex-1 space-y-3 overflow-y-auto px-3 py-3">
           {active.messages.map((m) => {
             const isMe = m.from === "me";
+            const liveSessionId = m.liveLocationData?.sessionId;
+            const livePoint = liveSessionId ? liveLocations[liveSessionId] : undefined;
+            const liveFallback = m.liveLocationData?.last;
+            const cardLocation = livePoint || liveFallback || m.locationData;
+            const isLiveMessage = Boolean(liveSessionId);
+            const isLiveNow = isLiveMessage && liveLocationActive(livePoint || {
+              active: m.liveLocationData?.active,
+              expiresAt: m.liveLocationData?.expiresAt,
+            });
             return (
               <div
                 key={m.id}
@@ -177,13 +360,96 @@ export function MessagesApp({ onBack }: { onBack: () => void }) {
                     />
                   )}
 
-                  {/* Location card */}
-                  {m.type === "location" && (
-                    <div className="flex items-center gap-2 bg-black/10 p-2 rounded-xl mb-1 text-xs">
-                      <MapPin className="h-5 w-5 text-red-500 shrink-0" />
+                  {/* Location card - static or live GTA location */}
+                  {m.type === "location" && cardLocation && Number.isFinite(cardLocation.x) && Number.isFinite(cardLocation.y) && (
+                    <div className="mb-1 w-[198px] overflow-hidden rounded-xl bg-black/10 text-left">
+                      <div className="relative h-[108px] w-full overflow-hidden">
+                        <GtaMap
+                          center={{ x: cardLocation.x, y: cardLocation.y }}
+                          markers={[{
+                            id: `msg-${m.id}`,
+                            x: cardLocation.x,
+                            y: cardLocation.y,
+                            heading: "heading" in cardLocation ? cardLocation.heading : undefined,
+                            label: isLiveMessage ? (isLiveNow ? "Élő helyzet" : "Lejárt helyzet") : undefined,
+                            tone: isLiveMessage && isLiveNow ? "green" : "red",
+                            kind: isLiveMessage ? "live" : "shared",
+                            active: isLiveNow,
+                          }]}
+                          selectedMarkerId={`msg-${m.id}`}
+                          config={mapConfig}
+                          style={mapConfig.defaultStyle}
+                          height="108px"
+                          interactive={false}
+                          controls={false}
+                          followPlayer={false}
+                          smoothMotion
+                        />
+                        {isLiveMessage && (
+                          <div className={`absolute left-2 top-2 flex items-center gap-1 rounded-full px-2 py-1 text-[8px] font-bold text-white ${isLiveNow ? "bg-emerald-500" : "bg-slate-600"}`}>
+                            <Radio className="h-2.5 w-2.5" /> {isLiveNow ? `ÉLŐ · ${liveLocationRemaining(livePoint?.expiresAt || m.liveLocationData?.expiresAt)}` : "LEJÁRT"}
+                          </div>
+                        )}
+                      </div>
+                      <div className="px-2.5 py-2">
+                        <div className="flex items-center gap-2">
+                          {isLiveMessage ? <Radio className={`h-4 w-4 shrink-0 ${isLiveNow ? "text-emerald-500" : "text-slate-500"}`} /> : <MapPin className="h-4 w-4 shrink-0 text-red-500" />}
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-[10px] font-bold">
+                              {isLiveMessage
+                                ? (m.liveLocationData?.label || m.locationData?.label || "Élő helyzet")
+                                : (m.locationData?.label || t("locationShared") || "Helyzet megosztva")}
+                            </p>
+                            <p className="text-[8px] opacity-65">
+                              {isLiveMessage
+                                ? (isLiveNow ? "A helyzet automatikusan frissül" : "Az élő megosztás véget ért")
+                                : "Megosztott GTA helyszín"}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="mt-2 grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              openApp("maps", {
+                                focusLocation: { x: cardLocation.x, y: cardLocation.y },
+                                liveSessionId: isLiveMessage ? liveSessionId : undefined,
+                                markerId: `message-${m.id}`,
+                                label: isLiveMessage ? (m.liveLocationData?.label || "Élő helyzet") : (m.locationData?.label || "Megosztott hely"),
+                                tone: isLiveMessage && isLiveNow ? "green" : "red",
+                              });
+                            }}
+                            className="flex h-7 items-center justify-center gap-1 rounded-lg bg-white/10 px-2 text-[8px] font-bold"
+                          >
+                            <MapIcon className="h-3 w-3" /> Térkép
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              void fetchNui("maps:setWaypoint", { x: cardLocation.x, y: cardLocation.y });
+                              notify({
+                                appId: "maps",
+                                title: t("gpsRouteSet") || "GPS útvonal beállítva",
+                                body: m.liveLocationData?.label || m.locationData?.label || t("locationShared") || "Megosztott helyszín",
+                                tile: "bg-app-green",
+                              });
+                            }}
+                            className="flex h-7 items-center justify-center gap-1 rounded-lg bg-blue-600 px-2 text-[8px] font-bold text-white"
+                          >
+                            <Navigation className="h-3 w-3" /> GPS
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  {m.type === "location" && !cardLocation && (
+                    <div className="mb-1 flex items-center gap-2 rounded-xl bg-black/10 p-2 text-xs">
+                      <MapPin className="h-5 w-5 shrink-0 text-red-500" />
                       <div>
                         <p className="font-semibold">{t("locationShared") || "Helyzet megosztva"}</p>
-                        <p className="opacity-80 text-[10px]">{t("gpsRecorded") || "GPS Koordináták rögzítve"}</p>
+                        <p className="text-[10px] opacity-80">Helyadat nem elérhető</p>
                       </div>
                     </div>
                   )}
@@ -299,18 +565,21 @@ export function MessagesApp({ onBack }: { onBack: () => void }) {
 
               <button
                 type="button"
-                onClick={() => {
-                  sendMessage(active.id, {
-                    type: "location",
-                    text: `📍 ${t("sharedLocation") || "Jelenlegi pozícióm megosztva"}`,
-                    locationData: { x: 120.5, y: -450.2, label: "Los Santos Center" },
-                  });
-                  setAttachMenuOpen(false);
-                }}
+                onClick={() => { void sendCurrentLocation(active.id); }}
                 className="flex flex-col items-center gap-1 p-2 rounded-xl text-xs font-medium border border-border text-foreground"
               >
                 <MapPin className="h-5 w-5 text-red-500" />
                 <span>{t("gpsLocation") || "GPS Hely"}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => { void sendLiveLocation(active); }}
+                disabled={!mapConfig.liveShareEnabled}
+                className="flex flex-col items-center gap-1 rounded-xl border border-border p-2 text-xs font-medium text-foreground disabled:opacity-40"
+              >
+                <Radio className="h-5 w-5 text-emerald-500" />
+                <span>Élő hely</span>
               </button>
 
               <button
@@ -384,9 +653,11 @@ export function MessagesApp({ onBack }: { onBack: () => void }) {
               <Paperclip className="h-5 w-5" />
             </button>
             <input
+              ref={messageInputRef}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               placeholder={t("typeMessage")}
+              autoFocus={Boolean(appPayload?.focusComposer)}
               className="flex-1 bg-transparent text-[14px] text-foreground outline-none"
             />
             <button type="submit" aria-label={t("send")} className="text-app-blue p-1 rounded-full hover:bg-app-blue/10">
@@ -489,7 +760,10 @@ export function MessagesApp({ onBack }: { onBack: () => void }) {
               aria-label={t("send")}
               onClick={() => {
                 if (!to.trim() || !draft.trim()) return;
-                const id = startConversation(to.trim(), draft.trim());
+                const matchingContact = contacts.find(
+                  (contact) => phoneDigits(contact.number) === phoneDigits(to.trim()),
+                );
+                const id = startConversation(to.trim(), draft.trim(), { displayName: matchingContact?.name });
                 setTo("");
                 setDraft("");
                 setComposing(false);

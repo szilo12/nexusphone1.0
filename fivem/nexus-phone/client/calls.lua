@@ -7,7 +7,32 @@ local muted = false
 local speaker = false
 local activeDeviceId = nil
 local activePhoneId = nil
+local activeRequestId = nil
 local secondaryCalls = {}
+local recentlyEndedCalls = {}
+
+
+local function rememberEndedCall(endedCallId)
+    if not endedCallId then return end
+    recentlyEndedCalls[tostring(endedCallId)] = GetGameTimer()
+end
+
+local function wasRecentlyEnded(endedCallId, maxAgeMs)
+    if not endedCallId then return false end
+    local key = tostring(endedCallId)
+    local endedAt = recentlyEndedCalls[key]
+    if not endedAt then return false end
+    local age = GetGameTimer() - endedAt
+    if age > (tonumber(maxAgeMs) or 5000) then
+        recentlyEndedCalls[key] = nil
+        return false
+    end
+    return true
+end
+
+local function hasSecondaryCall()
+    return next(secondaryCalls) ~= nil
+end
 
 local function callsConfig()
     return Config.Calls or {}
@@ -87,6 +112,7 @@ AddEventHandler('nexus-phone:client:deviceContextChanged', function(context)
     callActive = false
     callAnswered = false
     callId = nil
+    activeRequestId = nil
     resetCallAudio()
 end)
 
@@ -119,6 +145,9 @@ end)
 RegisterNetEvent('nexus-phone:callStatus', function(payload)
     payload = type(payload) == 'table' and payload or {}
     if not matchesActiveDevice(payload) then return end
+    local payloadRequestId = payload.requestId and tostring(payload.requestId) or nil
+    if payloadRequestId and activeRequestId and payloadRequestId ~= tostring(activeRequestId) then return end
+    if payloadRequestId then activeRequestId = payloadRequestId end
     callActive = payload.status ~= 'failed' and payload.status ~= 'ended'
     callAnswered = payload.status == 'active'
     callId = payload.callId or callId
@@ -144,6 +173,10 @@ RegisterNetEvent('nexus-phone:receiveCall', function(payload)
     payload = type(payload) == 'table' and payload or {}
     if payload.secondary == true then
         if not payload.callId or not payload.deviceId or not payload.phoneId then return end
+        -- Uj bejovo hivas mindig felulirja a korabbi secondary notification/peek
+        -- vizualis allapotot. A szerver busy logikaja miatt egyszerre csak egy
+        -- valodi aktiv hivas lehet ezen a kliensen.
+        SendNUIMessage({ action = 'phone:secondaryCallStarting', payload = { callId = tostring(payload.callId) } })
         secondaryCalls[tostring(payload.callId)] = payload
         if payload.silent ~= true then startRingtone(true) else stopRingtone() end
         SendNUIMessage({ action = 'phone:secondaryCall', payload = payload })
@@ -153,6 +186,7 @@ RegisterNetEvent('nexus-phone:receiveCall', function(payload)
     callActive = true
     callAnswered = false
     callId = payload.callId
+    activeRequestId = payload.requestId and tostring(payload.requestId) or (payload.callId and tostring(payload.callId) or nil)
     voiceProvider = payload.voiceProvider or voiceProvider
     if payload.silent ~= true then startRingtone(true) else stopRingtone() end
     SendNUIMessage({ action = 'receiveCall', payload = payload })
@@ -161,6 +195,9 @@ end)
 RegisterNetEvent('nexus-phone:callAnswered', function(payload)
     payload = type(payload) == 'table' and payload or {}
     if not matchesActiveDevice(payload) then return end
+    local payloadRequestId = payload.requestId and tostring(payload.requestId) or nil
+    if payloadRequestId and activeRequestId and payloadRequestId ~= tostring(activeRequestId) then return end
+    if payloadRequestId then activeRequestId = payloadRequestId end
     callActive = true
     callAnswered = true
     callId = payload.callId or callId
@@ -169,48 +206,123 @@ RegisterNetEvent('nexus-phone:callAnswered', function(payload)
     SendNUIMessage({ action = 'callAnswered', payload = payload })
 end)
 
-RegisterNetEvent('nexus-phone:endCall', function(payload)
+local function terminateLocalCall(payload, forceByCallId)
     payload = type(payload) == 'table' and payload or {}
-    local secondaryCallId = payload.callId and tostring(payload.callId) or nil
-    local secondaryPayload = secondaryCallId and secondaryCalls[secondaryCallId] or nil
+    local endedCallId = payload.callId and tostring(payload.callId) or nil
+
+    -- Egyetlen authoritative UI-reset minden lezart hivasra. Ez a React oldalon
+    -- a normal callState-et, a secondary incoming peeket es minden ugyanahhoz a
+    -- callId-hoz kotott stale overlayt egyszerre takaritja.
+    rememberEndedCall(endedCallId)
+    SendNUIMessage({
+        action = 'phone:callUiReset',
+        payload = {
+            callId = endedCallId,
+            requestId = payload.requestId,
+            deviceId = payload.deviceId,
+            phoneId = payload.phoneId,
+            reason = payload.reason,
+        },
+    })
+
+    -- A masodlagos/peek hivas mindig a callId alapjan zarhato. Itt nem szabad
+    -- az aktualis telefon kontextusatol fuggeni, mert kozben masik keszulek lehet aktiv.
+    local secondaryPayload = endedCallId and secondaryCalls[endedCallId] or nil
     if secondaryPayload then
-        secondaryCalls[secondaryCallId] = nil
-        resetCallAudio()
-        SendNUIMessage({ action = 'phone:secondaryCallEnded', payload = payload })
-        -- Saját másik telefon hívásakor ugyanaz a callId tartozik a kimenő fő
-        -- híváshoz és a másodlagos bejövő peekhez. Ha ez az aktív készülék
-        -- vég-eseménye, a fő hívás UI-ját is le kell zárni.
-        if not matchesActiveDevice(payload) then return end
+        secondaryCalls[endedCallId] = nil
+
+        -- Fontos: ugyanazon player ket kulon fizikai telefonja kozotti hivasnal
+        -- a szerver ket callTerminated esemenyt kuldhet ugyanazzal a callId-val,
+        -- de eltero deviceId-val (caller/callee). A secondary overlayt mindig
+        -- annak a keszuleknek az identitasaval kell bezarni, amelyiken tenylegesen
+        -- megjelent a bejovo hivas. Ha itt a caller payload deviceId-ja menne at,
+        -- a React jogosan nem zarna be a masik telefon overlayet.
+        SendNUIMessage({
+            action = 'phone:secondaryCallEnded',
+            payload = {
+                callId = endedCallId,
+                deviceId = secondaryPayload.deviceId,
+                phoneId = secondaryPayload.phoneId,
+            },
+        })
     end
-    if payload.callId and callId and tostring(payload.callId) ~= tostring(callId) then return end
-    if not matchesActiveDevice(payload) then return end
+
+    local payloadRequestId = payload.requestId and tostring(payload.requestId) or nil
+    local requestMatches = not payloadRequestId or not activeRequestId or payloadRequestId == tostring(activeRequestId)
+
+    -- Old termination events may arrive after the user has already started a new
+    -- outgoing call. If the new call does not have a server callId yet, requestId
+    -- is the only safe generation token. Never let an old event reset its audio/UI.
+    if not requestMatches then return end
+
+    local currentMatches = callActive and (
+        not endedCallId
+        or not callId
+        or endedCallId == tostring(callId)
+    )
+
+    if not currentMatches then
+        if secondaryPayload then resetCallAudio() end
+        return
+    end
+
+    -- Normal endCall esemenynel tovabbra is figyeljuk a device azonositot.
+    -- A szerver altal kuldott callTerminated viszont authoritative: ha ugyanaz
+    -- a callId, akkor session/device valtas utan is azonnal le kell allitani a csorgest.
+    if forceByCallId ~= true and not matchesActiveDevice(payload) then return end
+
     callActive = false
     callAnswered = false
     callId = nil
+    activeRequestId = nil
     resetCallAudio()
     SendNUIMessage({ action = 'endCall', payload = payload })
+end
+
+RegisterNetEvent('nexus-phone:callTerminated', function(payload)
+    terminateLocalCall(payload, true)
+end)
+
+RegisterNetEvent('nexus-phone:endCall', function(payload)
+    terminateLocalCall(payload, false)
 end)
 
 RegisterNetEvent('nexus-phone:missedCall', function(payload)
     payload = type(payload) == 'table' and payload or {}
     if not matchesActiveDevice(payload) then
         if payload.deviceId and payload.phoneId then
-            SendNUIMessage({
-                action = 'phone:secondaryNotification',
-                payload = {
-                    kind = 'notification',
-                    id = 'missed-' .. tostring(payload.callId or GetGameTimer()),
-                    deviceId = payload.deviceId,
-                    phoneId = payload.phoneId,
-                    phoneNumber = payload.phoneNumber,
-                    frameId = payload.frameId,
-                    appId = 'phone',
-                    title = 'Nem fogadott hivas',
-                    body = payload.name or payload.number or 'Ismeretlen hivo',
-                    number = payload.number,
-                    payload = { number = payload.number },
-                },
-            })
+            local missedCallId = payload.callId and tostring(payload.callId) or nil
+
+            -- A szerver a callTerminated utan kuldi a missedCall-t. Ha azonnal
+            -- kirajzolnank egy masodik mini telefont, az a bezarodo incoming
+            -- panellel osszecsuszna. Varunk egy rovid animacios ablakot, es ha
+            -- kozben uj hivas erkezett, a missed heads-upot nem rajzoljuk ra.
+            local function pushSecondaryMissedNotification()
+                if callActive or hasSecondaryCall() then return end
+                SendNUIMessage({
+                    action = 'phone:secondaryNotification',
+                    payload = {
+                        kind = 'notification',
+                        id = 'missed-' .. tostring(missedCallId or GetGameTimer()),
+                        callId = missedCallId,
+                        deviceId = payload.deviceId,
+                        phoneId = payload.phoneId,
+                        phoneNumber = payload.phoneNumber,
+                        frameId = payload.frameId,
+                        appId = 'phone',
+                        title = 'Nem fogadott hivas',
+                        body = payload.name or payload.number or 'Ismeretlen hivo',
+                        number = payload.number,
+                        payload = { number = payload.number, callId = missedCallId },
+                    },
+                })
+            end
+
+            if wasRecentlyEnded(missedCallId, 5000) then
+                SetTimeout(650, pushSecondaryMissedNotification)
+            else
+                pushSecondaryMissedNotification()
+            end
         end
         return
     end
@@ -234,9 +346,14 @@ RegisterNUICallback('startCall', function(data, cb)
         return
     end
 
+    activeRequestId = data and data.requestId and tostring(data.requestId) or nil
+    callActive = true
+    callAnswered = false
+    callId = nil
     TriggerServerEvent('nexus-phone:calls:start', {
         number = tostring(number),
         name = data and data.name or nil,
+        requestId = activeRequestId,
         deviceId = context.deviceId,
         phoneId = context.phoneId,
     })
@@ -311,8 +428,12 @@ RegisterNUICallback('phone:callNumber', function(data, cb)
         cb({ ok = false, error = 'no_active_phone' })
         return
     end
+    activeRequestId = data and data.requestId and tostring(data.requestId) or nil
+    callActive = true
+    callAnswered = false
+    callId = nil
     TriggerServerEvent('nexus-phone:calls:start', {
-        number = tostring(number), name = data.name,
+        number = tostring(number), name = data.name, requestId = activeRequestId,
         deviceId = context.deviceId, phoneId = context.phoneId,
     })
     cb({ ok = true, pending = true })

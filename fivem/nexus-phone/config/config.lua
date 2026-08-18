@@ -93,6 +93,45 @@ Config.Banking = {
     }
 }
 
+--- Garázs alkalmazás (READ-ONLY)
+--- A telefonból NEM lehet járművet kivenni/spawnolni/elrakni.
+--- Csak tulajdonosi lista, állapot, garázs/lefoglaló és GPS információ.
+Config.Garage = {
+    Enabled = true,
+    Provider = 'auto', -- auto / qbx_garages / jg-advancedgarages / qb-garages / cd_garage / okokGarage / qs-advancedgarages / database
+    Debug = false,
+    -- Ha egy migralt / egyedi player_vehicles tablabban a citizenid nincs kitoltve,
+    -- a rendszer masodlagosan a framework license mezovel is megprobalhatja.
+    AllowLicenseFallback = true,
+    RefreshCooldown = 500, -- ms
+    LocateCooldown = 250,  -- ms
+
+    -- Kint lévő, ténylegesen spawnolt saját jármű helyének megjelölése.
+    LiveTracking = true,
+    AllowVehicleTracking = true,
+    AllowGarageRouting = true,
+
+    -- qbx_garages és jg-advancedgarages helyszínei automatikusan olvashatók.
+    -- Escrowolt / export nélküli garage scripteknél itt lehet a garage ID-k GPS pontját megadni.
+    Locations = {
+        -- ['pillboxgarage'] = { label = 'Pillbox Garage', coords = vec3(215.0, -809.0, 30.7) },
+        -- ['impound'] = { label = 'Városi lefoglaló', coords = vec3(408.6, -1625.5, 29.3), isImpound = true },
+    },
+
+    DefaultImpound = {
+        label = 'Városi lefoglaló',
+        coords = nil, -- pl. vec3(408.6, -1625.5, 29.3)
+    },
+
+    -- Egyedi / escrowolt rendszerhez opcionális szerveroldali adapter.
+    -- GetVehicles(src) egy vehicle listát adjon vissza a server/garage.lua normalizált mezőivel.
+    CustomProvider = {
+        Enabled = false,
+        Name = 'custom',
+        GetVehicles = nil,
+    },
+}
+
 --- Biztonsági és Anti-Spam korlátok
 Config.Security = {
     PhotoCooldown = 1500, -- milliszekundum játékosonkénti fotókészítés között (szerveroldali ellenőrzés)
@@ -168,6 +207,8 @@ Config.Calls = {
     AllowCallingOwnOtherPhones = true,
     VoiceProvider = 'auto',
     RingTimeout = 30000,
+    -- Minimal click-spam protection only. Call session/request IDs handle rapid hangup -> redial safely.
+    RapidRecallCooldown = 120,
     HistoryLimit = 100,
     AutoOpenIncoming = true,
     DefaultCallVolume = 60,

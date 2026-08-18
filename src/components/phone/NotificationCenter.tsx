@@ -35,6 +35,18 @@ interface NotificationCenterProps {
 const COMPACT_H = 430;
 const EXPANDED_H = 590;
 
+const getMessageLines = (notification: PhoneNotification) => {
+  const raw = notification.payload?.messageLines;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((line: any) => ({
+      id: line?.id ? String(line.id) : undefined,
+      text: String(line?.text ?? line?.body ?? "").trim(),
+      time: line?.time ? String(line.time) : undefined,
+    }))
+    .filter((line: { text: string }) => line.text.length > 0);
+};
+
 interface NotificationItemProps {
   key?: string;
   notification: PhoneNotification;
@@ -62,6 +74,9 @@ function NotificationItem({ notification, onDismiss, onClick, onReply }: Notific
     notification.appId === "SMS" ||
     Boolean(notification.payload?.convId) ||
     Boolean(notification.payload?.number);
+  const messageLines = isMessageApp ? getMessageLines(notification) : [];
+  const visibleMessageLines = messageLines.slice(-4);
+  const hiddenMessageCount = Math.max(0, messageLines.length - visibleMessageLines.length);
 
   const appObj = getApp(notification.appId);
   const AppIcon = appObj?.icon ?? Bell;
@@ -213,7 +228,21 @@ function NotificationItem({ notification, onDismiss, onClick, onReply }: Notific
               <p className="text-[13px] font-bold text-white truncate">{notification.title}</p>
               <span className="text-[10px] text-white/60 shrink-0">{notification.time}</span>
             </div>
-            <p className="text-[12px] text-white/80 line-clamp-2 mt-0.5">{notification.body}</p>
+            {visibleMessageLines.length > 0 ? (
+              <div className="mt-1 space-y-0.5">
+                {hiddenMessageCount > 0 && (
+                  <p className="text-[10px] text-white/45">+{hiddenMessageCount} korábbi üzenet</p>
+                )}
+                {visibleMessageLines.map((line, index) => (
+                  <div key={line.id || `${line.time || "msg"}-${index}`} className="flex items-start gap-2 text-[12px] leading-[1.35] text-white/85">
+                    <span className="min-w-0 flex-1 break-words">{line.text}</span>
+                    {line.time && <span className="shrink-0 pt-[1px] text-[9px] text-white/35">{line.time}</span>}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[12px] text-white/80 line-clamp-2 mt-0.5">{notification.body}</p>
+            )}
           </div>
 
           <button

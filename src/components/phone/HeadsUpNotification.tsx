@@ -16,7 +16,8 @@ export function HeadsUpNotification() {
   const [visible, setVisible] = useState(false);
   const [startY, setStartY] = useState<number | null>(null);
   const [dragY, setDragY] = useState(0);
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (!latestHeadsUp || locked || dndMode) {
@@ -37,14 +38,17 @@ export function HeadsUpNotification() {
     setVisible(true);
     setDragY(0);
 
+    const notificationId = latestHeadsUp.id;
     if (timerRef.current) clearTimeout(timerRef.current);
+    if (clearTimerRef.current) clearTimeout(clearTimerRef.current);
     timerRef.current = setTimeout(() => {
       setVisible(false);
-      setTimeout(clearHeadsUp, 300);
+      clearTimerRef.current = setTimeout(() => clearHeadsUp(notificationId), 180);
     }, 4000);
 
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
+      if (clearTimerRef.current) clearTimeout(clearTimerRef.current);
     };
   }, [latestHeadsUp, locked, dndMode, activeConversationId, clearHeadsUp]);
 
@@ -68,8 +72,10 @@ export function HeadsUpNotification() {
 
   const handlePointerUp = () => {
     if (dragY < -20) {
+      const notificationId = latestHeadsUp.id;
       setVisible(false);
-      setTimeout(clearHeadsUp, 300);
+      if (clearTimerRef.current) clearTimeout(clearTimerRef.current);
+      clearTimerRef.current = setTimeout(() => clearHeadsUp(notificationId), 180);
     }
     setStartY(null);
     setDragY(0);
@@ -106,7 +112,7 @@ export function HeadsUpNotification() {
           type="button"
           onClick={(e) => {
             e.stopPropagation();
-            clearHeadsUp();
+            clearHeadsUp(latestHeadsUp.id);
           }}
           className="flex h-6 w-6 items-center justify-center rounded-full hover:bg-muted text-muted-foreground"
         >

@@ -37,6 +37,23 @@ type SecondaryPhonePeekProps = {
 
 const appIdForRegistry = (appId: string) => (appId === "calls" ? "phone" : appId);
 
+const secondaryMessageLines = (data: SecondaryPhonePeekPayload | null) => {
+  const raw = (data?.payload as any)?.messageLines;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((line: any) => ({ id: line?.id ? String(line.id) : undefined, text: String(line?.text ?? line?.body ?? "").trim() }))
+    .filter((line: { text: string }) => line.text.length > 0)
+    .slice(-3);
+};
+
+const secondaryNotificationGroupKey = (data: SecondaryPhonePeekPayload | null) => {
+  if (!data || data.kind !== "notification") return null;
+  const payload = (data.payload || {}) as any;
+  const appId = String(data.appId || "").toLowerCase();
+  if (appId !== "messages" && appId !== "sms" && appId !== "chat" && !payload.convId && !payload.conversationId) return null;
+  return `${data.deviceId}:${String(payload.notificationGroupKey || payload.convId || payload.conversationId || payload.number || data.title || "messages")}`;
+};
+
 export function SecondaryPhonePeek({
   config,
   data,
@@ -74,16 +91,18 @@ export function SecondaryPhonePeek({
   const AppIcon = app?.icon;
   const displayName = data?.name || data?.number || "Ismeretlen hívó";
   const deviceLabel = data?.phoneLabel || data?.phoneNumber || "Másik telefon";
+  const messageLines = secondaryMessageLines(data);
+  const notificationGroup = secondaryNotificationGroupKey(data);
   const key = data?.kind === "call"
     ? `secondary-call-${data.callId || data.id || data.deviceId}`
-    : `secondary-notification-${data?.id || data?.deviceId}`;
+    : `secondary-notification-${notificationGroup || data?.id || data?.deviceId}`;
 
   return (
     <div
       className="pointer-events-none absolute bottom-4 right-4 sm:bottom-6 sm:right-6"
       style={{ marginRight: rightOffset }}
     >
-      <AnimatePresence>
+      <AnimatePresence mode="wait" initial={false}>
         {isAllowed && data && (
           <motion.div
             key={key}
@@ -96,7 +115,13 @@ export function SecondaryPhonePeek({
           >
             <div
               className="absolute bottom-0 right-0"
-              style={{ transform: `scale(${scale})`, transformOrigin: "bottom right" }}
+              style={{
+                zoom: scale,
+                transform: "translateZ(0)",
+                transformOrigin: "bottom right",
+                backfaceVisibility: "hidden",
+                WebkitFontSmoothing: "antialiased",
+              }}
             >
               <PhoneFrame spec={frame}>
                 <div className="relative h-full overflow-hidden bg-[radial-gradient(circle_at_20%_0%,rgba(67,56,202,0.5),transparent_48%),linear-gradient(145deg,#111827,#07090e_72%)] text-white">
@@ -121,7 +146,15 @@ export function SecondaryPhonePeek({
                           <strong className="truncate text-[13px] font-bold">{data.title || "Új értesítés"}</strong>
                           <span className="shrink-0 text-[9px] text-white/45">most</span>
                         </span>
-                        <span className="mt-1.5 line-clamp-2 block text-[12px] leading-[1.35] text-white/70">{data.body}</span>
+                        {messageLines.length > 0 ? (
+                          <span className="mt-1.5 block space-y-0.5">
+                            {messageLines.map((line, index) => (
+                              <span key={line.id || index} className="block truncate text-[11px] leading-[1.3] text-white/75">{line.text}</span>
+                            ))}
+                          </span>
+                        ) : (
+                          <span className="mt-1.5 line-clamp-2 block text-[12px] leading-[1.35] text-white/70">{data.body}</span>
+                        )}
                         <span className="mt-2 flex items-center gap-1 text-[9px] font-semibold uppercase tracking-[0.14em] text-cyan-300/90">
                           Megnyitás <Check className="h-3 w-3" />
                         </span>

@@ -3,6 +3,7 @@ local activeCalls = {}
 local nextCallChannel = 1000
 local nextCallId = 0
 local callStartCooldowns = {}
+local processedMessageRequests = {}
 local finishCall
 
 CreateThread(function()
@@ -894,22 +895,359 @@ local function onlineSourceForPhoneId(phoneId, autoOpen)
     return nil, false, nil
 end
 
-local function appendConversation(profile, conversationId, otherNumber, message, unread)
+
+-- --------------------------------------------------------------------------
+-- Nexus Maps: temporary live-location sessions
+-- --------------------------------------------------------------------------
+local liveMapSessions = {}
+local liveMapOwnerSessions = {}
+
+local function mapsLiveConfig()
+    local maps = (Config and Config.Maps) or {}
+    return type(maps.LiveShare) == 'table' and maps.LiveShare or {}
+end
+
+local function mapNowMs()
+    return os.time() * 1000
+end
+
+local function sanitizeLivePoint(point, src)
+    point = type(point) == 'table' and point or {}
+
+    -- OneSync alatt a szerver saját entity koordinátája az elsődleges forrás.
+    local ped = GetPlayerPed(src)
+    if ped and ped ~= 0 then
+        local okCoords, coords = pcall(GetEntityCoords, ped)
+        if okCoords and coords then
+            local heading = 0.0
+            pcall(function() heading = GetEntityHeading(ped) + 0.0 end)
+            return {
+                x = coords.x + 0.0,
+                y = coords.y + 0.0,
+                z = coords.z + 0.0,
+                heading = heading,
+                updatedAt = mapNowMs(),
+            }
+        end
+    end
+
+    local x, y = tonumber(point.x), tonumber(point.y)
+    if not x or not y then return nil end
+    if math.abs(x) > 20000 or math.abs(y) > 20000 then return nil end
+    return {
+        x = x,
+        y = y,
+        z = tonumber(point.z),
+        heading = tonumber(point.heading),
+        updatedAt = tonumber(point.updatedAt) or mapNowMs(),
+    }
+end
+
+local function liveSessionPayload(session, point)
+    point = point or session.lastPoint or {}
+    return {
+        sessionId = session.id,
+        x = point.x,
+        y = point.y,
+        z = point.z,
+        heading = point.heading,
+        label = session.label,
+        ownerNumber = session.ownerNumber,
+        active = session.active ~= false,
+        expiresAt = session.expiresAt,
+        updatedAt = point.updatedAt or mapNowMs(),
+    }
+end
+
+local function removeOwnerLiveSession(owner, sessionId)
+    local sessions = liveMapOwnerSessions[owner]
+    if not sessions then return end
+    sessions[sessionId] = nil
+    if next(sessions) == nil then liveMapOwnerSessions[owner] = nil end
+end
+
+local function rejectLiveMapShare(src, sessionId, reason)
+    TriggerClientEvent('nexus-phone:mapsLiveShareRejected', src, {
+        sessionId = tostring(sessionId or ''),
+        error = reason or 'rejected',
+    })
+end
+
+local function endLiveMapSession(sessionId, reason)
+    local session = liveMapSessions[sessionId]
+    if not session then return end
+    session.active = false
+    session.expiresAt = math.min(tonumber(session.expiresAt) or mapNowMs(), mapNowMs())
+
+    local ended = {
+        sessionId = sessionId,
+        expiresAt = session.expiresAt,
+        reason = reason or 'ended',
+    }
+
+    if GetPlayerName(session.ownerSource) then
+        TriggerClientEvent('nexus-phone:mapsLiveShareEnded', session.ownerSource, ended)
+    end
+
+    for phoneId in pairs(session.recipientPhoneIds or {}) do
+        local targetSrc = session.recipientSources and session.recipientSources[phoneId] or nil
+        if not targetSrc or not GetPlayerName(targetSrc) then
+            targetSrc = select(1, onlineSourceForPhoneId(phoneId, false))
+        end
+        if targetSrc and targetSrc ~= session.ownerSource then
+            TriggerClientEvent('nexus-phone:mapsLiveShareEnded', targetSrc, ended)
+        end
+    end
+
+    liveMapSessions[sessionId] = nil
+    removeOwnerLiveSession(session.ownerSource, sessionId)
+end
+
+RegisterNetEvent('nexus-phone:mapsStartLiveShare', function(data)
+    local src = source
+    local liveCfg = mapsLiveConfig()
+    data = type(data) == 'table' and data or {}
+    local sessionId = tostring(data.sessionId or ''):sub(1, 96)
+
+    if liveCfg.Enabled == false then
+        rejectLiveMapShare(src, sessionId, 'disabled')
+        return
+    end
+
+    local active = GetActivePhoneDevice(src)
+    if not active then
+        rejectLiveMapShare(src, sessionId, 'no_active_phone')
+        return
+    end
+
+    if sessionId == '' or liveMapSessions[sessionId] then
+        rejectLiveMapShare(src, sessionId, 'invalid_session')
+        return
+    end
+
+    liveMapOwnerSessions[src] = liveMapOwnerSessions[src] or {}
+    local sessionCount = 0
+    for _ in pairs(liveMapOwnerSessions[src]) do sessionCount = sessionCount + 1 end
+    local maxSessions = math.max(1, math.min(10, tonumber(liveCfg.MaxSessionsPerPlayer) or 4))
+    if sessionCount >= maxSessions then
+        rejectLiveMapShare(src, sessionId, 'too_many_sessions')
+        return
+    end
+
+    local maxDuration = math.max(60, tonumber(liveCfg.MaxDuration) or 3600)
+    local duration = math.max(60, math.min(maxDuration, tonumber(data.duration) or tonumber(liveCfg.DefaultDuration) or 900))
+    local point = sanitizeLivePoint(data.initial, src)
+    if not point then
+        rejectLiveMapShare(src, sessionId, 'invalid_position')
+        return
+    end
+
+    local recipientPhoneIds = {}
+    local recipientSources = {}
+    local seenNumbers = {}
+    local targets = type(data.targetNumbers) == 'table' and data.targetNumbers or {}
+
+    for _, rawNumber in ipairs(targets) do
+        local number = normalizePhoneNumber(rawNumber)
+        if number and number ~= '' and number ~= active.phoneNumber and not seenNumbers[number] then
+            seenNumbers[number] = true
+            local phoneId = GetResourceKvpString(key('number-owner', number))
+            if phoneId then
+                recipientPhoneIds[phoneId] = number
+                local targetSrc = select(1, onlineSourceForPhoneId(phoneId, false))
+                if targetSrc and targetSrc ~= src then recipientSources[phoneId] = targetSrc end
+            end
+        end
+    end
+
+    if next(recipientPhoneIds) == nil then
+        rejectLiveMapShare(src, sessionId, 'no_recipients')
+        return
+    end
+
+    local session = {
+        id = sessionId,
+        ownerSource = src,
+        ownerPhoneId = active.phoneId,
+        ownerDeviceId = active.deviceId,
+        ownerNumber = active.phoneNumber,
+        label = tostring(data.label or 'Élő helyzet'):sub(1, 128),
+        active = true,
+        expiresAt = mapNowMs() + duration * 1000,
+        lastPoint = point,
+        lastBroadcastAt = 0,
+        lastResolveAt = 0,
+        recipientPhoneIds = recipientPhoneIds,
+        recipientSources = recipientSources,
+    }
+
+    liveMapSessions[sessionId] = session
+    liveMapOwnerSessions[src][sessionId] = true
+
+    TriggerClientEvent('nexus-phone:mapsLiveShareAccepted', src, {
+        sessionId = sessionId,
+        ownerNumber = active.phoneNumber,
+        expiresAt = session.expiresAt,
+        active = true,
+    })
+
+    for phoneId in pairs(recipientPhoneIds) do
+        local targetSrc = recipientSources[phoneId]
+        if targetSrc and targetSrc ~= src then
+            TriggerClientEvent('nexus-phone:mapsLiveShareStarted', targetSrc, {
+                sessionId = sessionId,
+                ownerNumber = active.phoneNumber,
+                label = session.label,
+                expiresAt = session.expiresAt,
+                initial = point,
+            })
+        end
+    end
+end)
+
+RegisterNetEvent('nexus-phone:mapsLivePosition', function(sessionId, point)
+    local src = source
+    sessionId = tostring(sessionId or '')
+    local session = liveMapSessions[sessionId]
+    if not session or session.ownerSource ~= src or session.active == false then return end
+
+    local now = mapNowMs()
+    if now >= (tonumber(session.expiresAt) or 0) then
+        endLiveMapSession(sessionId, 'expired')
+        return
+    end
+
+    -- A live share annak a fizikai telefonnak a sessionje marad, amelyikről elindították.
+    -- Ha SeparatePhones módban az item már nincs a küldőnél, a megosztás megszűnik.
+    if arePhonesSeparate() and GetResourceState('ox_inventory') == 'started' and session.ownerDeviceId then
+        if not findInventoryPhoneByDeviceId(src, session.ownerDeviceId) then
+            endLiveMapSession(sessionId, 'phone_transferred')
+            return
+        end
+    end
+
+    local minInterval = math.max(400, tonumber(mapsLiveConfig().UpdateInterval) or 1000)
+    if now - (session.lastBroadcastAt or 0) < minInterval * 0.7 then return end
+
+    local safePoint = sanitizeLivePoint(point, src)
+    if not safePoint then return end
+    session.lastPoint = safePoint
+    session.lastBroadcastAt = now
+
+    -- Ha valaki közben újra belép / megnyitja a telefont, időnként újra feloldjuk a source-át.
+    if now - (session.lastResolveAt or 0) >= 5000 then
+        session.lastResolveAt = now
+        for phoneId in pairs(session.recipientPhoneIds) do
+            local targetSrc = session.recipientSources[phoneId]
+            if not targetSrc or not GetPlayerName(targetSrc) then
+                targetSrc = select(1, onlineSourceForPhoneId(phoneId, false))
+                session.recipientSources[phoneId] = targetSrc
+                if targetSrc and targetSrc ~= src then
+                    TriggerClientEvent('nexus-phone:mapsLiveShareStarted', targetSrc, {
+                        sessionId = session.id,
+                        ownerNumber = session.ownerNumber,
+                        label = session.label,
+                        expiresAt = session.expiresAt,
+                        initial = safePoint,
+                    })
+                end
+            end
+        end
+    end
+
+    local payload = liveSessionPayload(session, safePoint)
+    for phoneId in pairs(session.recipientPhoneIds) do
+        local targetSrc = session.recipientSources[phoneId]
+        if targetSrc and targetSrc ~= src and GetPlayerName(targetSrc) then
+            TriggerClientEvent('nexus-phone:mapsLivePosition', targetSrc, payload)
+        end
+    end
+end)
+
+RegisterNetEvent('nexus-phone:mapsStopLiveShare', function(sessionId)
+    local src = source
+    sessionId = tostring(sessionId or '')
+    local session = liveMapSessions[sessionId]
+    if not session or session.ownerSource ~= src then return end
+    endLiveMapSession(sessionId, 'stopped')
+end)
+
+CreateThread(function()
+    while true do
+        Wait(10000)
+        local now = mapNowMs()
+        local expired = {}
+        for sessionId, session in pairs(liveMapSessions) do
+            if session.active == false or now >= (tonumber(session.expiresAt) or 0) or not GetPlayerName(session.ownerSource) then
+                expired[#expired + 1] = sessionId
+            end
+        end
+        for _, sessionId in ipairs(expired) do
+            endLiveMapSession(sessionId, 'expired')
+        end
+    end
+end)
+
+AddEventHandler('playerDropped', function()
+    local src = source
+    local owned = liveMapOwnerSessions[src]
+    if not owned then return end
+    local ids = {}
+    for sessionId in pairs(owned) do ids[#ids + 1] = sessionId end
+    for _, sessionId in ipairs(ids) do endLiveMapSession(sessionId, 'owner_left') end
+end)
+
+local function appendConversation(profile, conversationId, otherNumber, message, unread, displayName)
     profile.conversations = profile.conversations or {}
     local conversation = nil
     for _, existing in ipairs(profile.conversations) do
-        if existing.id == conversationId or existing.number == otherNumber then conversation = existing break end
+        if existing.id == conversationId or normalizePhoneNumber(existing.number) == normalizePhoneNumber(otherNumber) then
+            conversation = existing
+            break
+        end
     end
+
+    local resolvedName = otherNumber
+    if type(displayName) == 'string' then
+        local cleaned = displayName:gsub('[\r\n\t]', ' '):sub(1, 64)
+        if cleaned ~= '' then resolvedName = cleaned end
+    end
+
     if not conversation then
-        conversation = { id = conversationId, convId = conversationId, name = otherNumber, number = otherNumber, unread = false, unreadCount = 0, messages = {} }
+        conversation = {
+            id = conversationId,
+            convId = conversationId,
+            name = resolvedName,
+            number = otherNumber,
+            unread = false,
+            unreadCount = 0,
+            messages = {}
+        }
         table.insert(profile.conversations, 1, conversation)
+    elseif resolvedName ~= otherNumber then
+        -- Persist the saved contact name even if the conversation was originally
+        -- created before the number was added to Contacts.
+        conversation.name = resolvedName
     end
+
     conversation.messages = conversation.messages or {}
+
+    -- Message IDs are authoritative dedupe keys. Rapid NUI sends or network retries
+    -- must never append the same logical message twice.
+    if type(message) == 'table' and message.id then
+        for _, existingMessage in ipairs(conversation.messages) do
+            if tostring(existingMessage.id) == tostring(message.id) then
+                return conversation, false
+            end
+        end
+    end
+
     conversation.messages[#conversation.messages + 1] = message
     if unread then
         conversation.unread = true
         conversation.unreadCount = (conversation.unreadCount or 0) + 1
     end
+    return conversation, true
 end
 
 local function callConfig()
@@ -1104,7 +1442,7 @@ local function pushCallHistoryRecord(playerSrc, snapshot, record)
     }, snapshot))
 end
 
-local function sendCallFailure(src, callerPhone, callerName, targetNumber, reason, targetPhone, targetName)
+local function sendCallFailure(src, callerPhone, callerName, targetNumber, reason, targetPhone, targetName, requestId)
     nextCallId = nextCallId + 1
     local failedCall = {
         id = ('call-%d-%d-failed'):format(os.time(), nextCallId),
@@ -1113,6 +1451,7 @@ local function sendCallFailure(src, callerPhone, callerName, targetNumber, reaso
         callerName = callerName or (callerPhone and callerPhone.phoneNumber),
         calleeName = targetName or targetNumber,
         status = 'failed',
+        callerRequestId = requestId,
     }
     local callerRecord = makeCallRecord(failedCall, 'caller', reason, 0)
     saveCallRecord(callerPhone, callerRecord, false)
@@ -1127,6 +1466,7 @@ local function sendCallFailure(src, callerPhone, callerName, targetNumber, reaso
     TriggerClientEvent('nexus-phone:callStatus', src, addCallIdentity({
         status = 'failed',
         reason = reason,
+        requestId = requestId,
         number = targetNumber,
         name = targetName or targetNumber,
         record = callerRecord,
@@ -1135,11 +1475,52 @@ local function sendCallFailure(src, callerPhone, callerName, targetNumber, reaso
         if GetPlayerName(src) then
             TriggerClientEvent('nexus-phone:endCall', src, addCallIdentity({
                 callId = failedCall.id,
+                requestId = requestId,
                 reason = reason,
                 record = callerRecord,
             }, callerPhone))
         end
     end)
+end
+
+local function notifyCallTerminated(call, reason, duration)
+    local payloadReason = reason or 'ended'
+
+    -- Ket sajat fizikai telefon ugyanazon player source-a mogott van. Ilyenkor
+    -- ugyanarra a kliensre ket callTerminated event kuldese race-et okozhatott:
+    -- az egyik mar bezarta a call UI-t, a masik ujra egy masik device identityvel
+    -- futott ra. Egy authoritative, callId-alapu reset eleg mindket keszulekhez.
+    if call.caller == call.callee then
+        if GetPlayerName(call.caller) then
+            TriggerClientEvent('nexus-phone:callTerminated', call.caller, addCallIdentity({
+                callId = call.id,
+                requestId = call.callerRequestId,
+                reason = payloadReason,
+                duration = duration or 0,
+                secondaryDeviceId = call.calleePhone and call.calleePhone.deviceId or nil,
+                secondaryPhoneId = call.calleePhone and call.calleePhone.phoneId or nil,
+            }, call.callerPhone))
+        end
+        return
+    end
+
+    if GetPlayerName(call.caller) then
+        TriggerClientEvent('nexus-phone:callTerminated', call.caller, addCallIdentity({
+            callId = call.id,
+            requestId = call.callerRequestId,
+            reason = payloadReason,
+            duration = duration or 0,
+        }, call.callerPhone))
+    end
+
+    if GetPlayerName(call.callee) then
+        TriggerClientEvent('nexus-phone:callTerminated', call.callee, addCallIdentity({
+            callId = call.id,
+            requestId = call.calleeRequestId,
+            reason = payloadReason,
+            duration = duration or 0,
+        }, call.calleePhone))
+    end
 end
 
 finishCall = function(playerSrc, reason)
@@ -1152,6 +1533,10 @@ finishCall = function(playerSrc, reason)
     call.status = 'ended'
     activeCalls[call.caller] = nil
     activeCalls[call.callee] = nil
+
+    -- A masik kliens csorgese/UI-ja AZONNAL alljon le. Ezt meg a history/KVP
+    -- mentes elott kuldjuk, igy egy lassabb mentestol sem marad beragadt hivas.
+    notifyCallTerminated(call, reason or 'ended', duration)
 
     if call.caller ~= call.callee then
         callVoiceLeave(call, call.caller, call.callee)
@@ -1169,6 +1554,7 @@ finishCall = function(playerSrc, reason)
     if GetPlayerName(call.caller) then
         local callerEndPayload = addCallIdentity({
             callId = call.id,
+            requestId = call.callerRequestId,
             reason = reason or 'ended',
             duration = duration,
             record = callerRecord,
@@ -1176,6 +1562,7 @@ finishCall = function(playerSrc, reason)
         if not wasActive and (reason == 'no_answer' or reason == 'declined') then
             TriggerClientEvent('nexus-phone:callStatus', call.caller, addCallIdentity({
                 callId = call.id,
+                requestId = call.callerRequestId,
                 status = 'failed',
                 reason = reason,
                 number = call.calleePhone.phoneNumber,
@@ -1194,6 +1581,7 @@ finishCall = function(playerSrc, reason)
     if GetPlayerName(call.callee) then
         TriggerClientEvent('nexus-phone:endCall', call.callee, addCallIdentity({
             callId = call.id,
+            requestId = call.calleeRequestId,
             reason = reason or 'ended',
             duration = duration,
             record = calleeRecord,
@@ -1201,6 +1589,7 @@ finishCall = function(playerSrc, reason)
         if calleeMissed then
             TriggerClientEvent('nexus-phone:missedCall', call.callee, addCallIdentity({
                 callId = call.id,
+                requestId = call.calleeRequestId,
                 number = call.callerPhone.phoneNumber,
                 name = call.callerName,
                 record = calleeRecord,
@@ -1239,16 +1628,24 @@ local function startPhoneCall(src, data)
     data = type(data) == 'table' and data or {}
     local cfg = callConfig()
     local active = activeDevices[src]
+    local requestId = data.requestId and tostring(data.requestId) or nil
 
     if not active then return false end
     if data.deviceId and tostring(data.deviceId) ~= tostring(active.deviceId) then return false end
     if data.phoneId and tostring(data.phoneId) ~= tostring(active.phoneId) then return false end
     if cfg.Enabled == false then
-        TriggerClientEvent('nexus-phone:callStatus', src, addCallIdentity({ status = 'failed', reason = 'call_disabled' }, active))
+        TriggerClientEvent('nexus-phone:callStatus', src, addCallIdentity({ status = 'failed', reason = 'call_disabled', requestId = requestId }, active))
         return false
     end
     local nowMs = GetGameTimer()
-    if callStartCooldowns[src] and nowMs - callStartCooldowns[src] < 700 then return false end
+    local rapidCooldown = math.max(0, tonumber(cfg.RapidRecallCooldown) or 120)
+    if rapidCooldown > 0 and callStartCooldowns[src] and nowMs - callStartCooldowns[src] < rapidCooldown then
+        -- Do not leave the NUI in a fake dialing state when the anti-spam guard fires.
+        TriggerClientEvent('nexus-phone:callStatus', src, addCallIdentity({
+            status = 'failed', reason = 'call_cooldown', requestId = requestId
+        }, active))
+        return false
+    end
     callStartCooldowns[src] = nowMs
 
     local callerPhone = callDeviceSnapshot(active)
@@ -1257,25 +1654,25 @@ local function startPhoneCall(src, data)
     local requestedName = cleanCallName(data.name, targetNumber)
 
     if not targetNumber then
-        sendCallFailure(src, callerPhone, active.phoneNumber, tostring(data.number or ''), 'invalid_number')
+        sendCallFailure(src, callerPhone, active.phoneNumber, tostring(data.number or ''), 'invalid_number', nil, requestedName, requestId)
         return false
     end
     if callerProfile and callerProfile.settings and callerProfile.settings.airplaneMode == true then
-        sendCallFailure(src, callerPhone, active.phoneNumber, targetNumber, 'airplane_mode')
+        sendCallFailure(src, callerPhone, active.phoneNumber, targetNumber, 'airplane_mode', nil, requestedName, requestId)
         return false
     end
     if activeCalls[src] then
-        TriggerClientEvent('nexus-phone:callStatus', src, addCallIdentity({ status = 'failed', reason = 'already_in_call' }, active))
+        TriggerClientEvent('nexus-phone:callStatus', src, addCallIdentity({ status = 'failed', reason = 'already_in_call', requestId = requestId }, active))
         return false
     end
 
     local targetPhoneId = GetResourceKvpString(key('number-owner', targetNumber))
     if not targetPhoneId or targetPhoneId == '' then
-        sendCallFailure(src, callerPhone, active.phoneNumber, targetNumber, 'invalid_number', nil, requestedName)
+        sendCallFailure(src, callerPhone, active.phoneNumber, targetNumber, 'invalid_number', nil, requestedName, requestId)
         return false
     end
     if targetPhoneId == active.phoneId then
-        sendCallFailure(src, callerPhone, active.phoneNumber, targetNumber, 'self_call', nil, requestedName)
+        sendCallFailure(src, callerPhone, active.phoneNumber, targetNumber, 'self_call', nil, requestedName, requestId)
         return false
     end
     -- A jelenlegi keszulek sajat szama fent mindig tiltott. A jatekosnal levo
@@ -1284,7 +1681,7 @@ local function startPhoneCall(src, data)
         and tostring(targetPhoneId) ~= tostring(active.phoneId)
         and findInventoryPhoneByDeviceId(src, targetPhoneId) ~= nil
     if targetIsOwnOtherPhone and cfg.AllowCallingOwnOtherPhones ~= true then
-        sendCallFailure(src, callerPhone, active.phoneNumber, targetNumber, 'self_call', nil, requestedName)
+        sendCallFailure(src, callerPhone, active.phoneNumber, targetNumber, 'self_call', nil, requestedName, requestId)
         return false
     end
 
@@ -1298,7 +1695,7 @@ local function startPhoneCall(src, data)
     local callerName, callerContact = contactNameFor(targetProfile, active.phoneNumber, active.phoneNumber)
 
     if callerContact and callerContact.blocked == true then
-        sendCallFailure(src, callerPhone, active.phoneNumber, targetNumber, 'unavailable', nil, targetName)
+        sendCallFailure(src, callerPhone, active.phoneNumber, targetNumber, 'unavailable', nil, targetName, requestId)
         return false
     end
     if targetProfile.settings and targetProfile.settings.airplaneMode == true then
@@ -1308,7 +1705,7 @@ local function startPhoneCall(src, data)
             phoneNumber = targetNumber,
             frameId = targetProfile.defaultFrame or Config.DefaultFrame,
         }
-        sendCallFailure(src, callerPhone, active.phoneNumber, targetNumber, 'unavailable', targetPhone, targetName)
+        sendCallFailure(src, callerPhone, active.phoneNumber, targetNumber, 'unavailable', targetPhone, targetName, requestId)
         return false
     end
 
@@ -1324,15 +1721,15 @@ local function startPhoneCall(src, data)
     }
 
     if not targetSrc then
-        sendCallFailure(src, callerPhone, active.phoneNumber, targetNumber, 'unavailable', targetPhone, targetName)
+        sendCallFailure(src, callerPhone, active.phoneNumber, targetNumber, 'unavailable', targetPhone, targetName, requestId)
         return false
     end
     if targetSrc == src and not targetIsOwnOtherPhone then
-        sendCallFailure(src, callerPhone, active.phoneNumber, targetNumber, 'self_call', nil, targetName)
+        sendCallFailure(src, callerPhone, active.phoneNumber, targetNumber, 'self_call', nil, targetName, requestId)
         return false
     end
     if activeCalls[targetSrc] then
-        sendCallFailure(src, callerPhone, active.phoneNumber, targetNumber, 'busy', nil, targetName)
+        sendCallFailure(src, callerPhone, active.phoneNumber, targetNumber, 'busy', nil, targetName, requestId)
         return false
     end
 
@@ -1352,6 +1749,8 @@ local function startPhoneCall(src, data)
         voiceProvider = provider,
         status = 'ringing',
         createdAt = os.time(),
+        callerRequestId = requestId,
+        calleeRequestId = nil,
         silent = targetProfile.settings and (
             targetProfile.settings.dndMode == true
             or targetProfile.settings.soundMode == 'silent'
@@ -1360,11 +1759,13 @@ local function startPhoneCall(src, data)
         ),
         calleeSecondary = targetIsSecondary == true,
     }
+    call.calleeRequestId = call.id
     activeCalls[src] = call
     activeCalls[targetSrc] = call
 
     TriggerClientEvent('nexus-phone:callStatus', src, addCallIdentity({
         callId = call.id,
+        requestId = call.callerRequestId,
         status = 'ringing',
         number = targetNumber,
         name = targetName,
@@ -1372,6 +1773,7 @@ local function startPhoneCall(src, data)
     }, call.callerPhone))
     TriggerClientEvent('nexus-phone:receiveCall', targetSrc, addCallIdentity({
         callId = call.id,
+        requestId = call.calleeRequestId,
         status = 'incoming',
         number = active.phoneNumber,
         name = callerName,
@@ -1451,10 +1853,10 @@ local function answerPhoneCall(src, request)
     end
 
     TriggerClientEvent('nexus-phone:callAnswered', call.caller, addCallIdentity({
-        callId = call.id, status = 'active', voiceProvider = call.voiceProvider
+        callId = call.id, requestId = call.callerRequestId, status = 'active', voiceProvider = call.voiceProvider
     }, call.callerPhone))
     TriggerClientEvent('nexus-phone:callAnswered', call.callee, addCallIdentity({
-        callId = call.id, status = 'active', voiceProvider = call.voiceProvider
+        callId = call.id, requestId = call.calleeRequestId, status = 'active', voiceProvider = call.voiceProvider
     }, call.calleePhone))
     callDebug(('Call %s answered'):format(call.id))
     return true
@@ -1483,6 +1885,7 @@ RegisterNetEvent('nexus-phone:calls:answerSecondary', function(request)
     openDevice(src, item.metadata, item.slot, item.name, { preserveCall = true })
     TriggerClientEvent('nexus-phone:receiveCall', src, addCallIdentity({
         callId = call.id,
+        requestId = call.calleeRequestId,
         status = 'incoming',
         number = call.callerPhone.phoneNumber,
         name = call.callerName,
@@ -1497,10 +1900,27 @@ RegisterNetEvent('nexus-phone:calls:end', function(request)
     local src = source
     local call = activeCalls[src]
     if not call then return end
+
     local requestedCallId, requestedDeviceId, requestedPhoneId = unpackCallRequest(request)
     if requestedCallId and tostring(requestedCallId) ~= tostring(call.id) then return end
-    if not requestMatchesCallDevice(src, call, requestedDeviceId, requestedPhoneId) then return end
-    local endingPhone = participantPhoneFor(call, src, requestedDeviceId, requestedPhoneId)
+
+    -- Ket kulon jatekos kozotti hivasnal maga a source bizonyitja, hogy a sajat
+    -- aktiv hivasat bontja. A device/session ellenorzes itt korabban olyan race-t
+    -- okozott, hogy a hivo UI bezart, de a szerver nem bontotta a hivasat.
+    -- Csak a sajat ket fizikai telefon kozotti specialis esetben kell tudnunk,
+    -- melyik keszulek oldalarol erkezett a bontas.
+    local endingPhone
+    if call.caller == call.callee then
+        if not requestMatchesCallDevice(src, call, requestedDeviceId, requestedPhoneId) then return end
+        endingPhone = participantPhoneFor(call, src, requestedDeviceId, requestedPhoneId)
+    elseif call.caller == src then
+        endingPhone = call.callerPhone
+    elseif call.callee == src then
+        endingPhone = call.calleePhone
+    else
+        return
+    end
+
     local endingAsCallee = call.callee == src and endingPhone == call.calleePhone
         and (call.caller ~= src or call.callerPhone.deviceId ~= call.calleePhone.deviceId)
     local reason = call.status == 'active' and 'ended' or (endingAsCallee and 'declined' or 'cancelled')
@@ -1611,55 +2031,149 @@ RegisterNetEvent('nexus-phone:nuiAction', function(action, data)
         end
         syncContacts()
     elseif action == 'sendMessage' then
-        local targets = type(data.targetNumbers) == 'table' and data.targetNumbers or { data.to or data.number or data.recipient }
-        for _, targetNumber in ipairs(targets) do
-            targetNumber = normalizePhoneNumber(targetNumber)
-            local targetPhoneId = targetNumber and GetResourceKvpString(key('number-owner', targetNumber))
-            if targetPhoneId then
-                local conversationId = data.convId or ('sms-' .. active.phoneNumber .. '-' .. targetNumber)
-                local messageId = ('msg-%d-%06d'):format(os.time(), math.random(0, 999999))
-                local senderMessage = {
-                    id = messageId, convId = conversationId, ['from'] = 'me',
-                    text = data.content or data.text or data.message or '', type = data.msgType or 'text',
-                    mediaUrl = data.mediaUrl, replyToId = data.replyToId,
-                    time = os.date('%H:%M'), status = 'delivered'
-                }
-                appendConversation(profile, conversationId, targetNumber, senderMessage, false)
+        local requestId = tostring(data.requestId or data.clientMessageId or '')
+        local clientMessageId = tostring(data.clientMessageId or '')
+        if requestId == '' then requestId = ('msgreq-%d-%06d'):format(os.time(), math.random(0, 999999)) end
+        if clientMessageId == '' then clientMessageId = ('client-%d-%06d'):format(os.time(), math.random(0, 999999)) end
+        requestId = requestId:sub(1, 96)
+        clientMessageId = clientMessageId:sub(1, 96)
 
-                local targetProfile = loadProfile({ phoneId = targetPhoneId, phoneDeviceId = targetPhoneId, phoneNumber = targetNumber, phoneFrame = Config.DefaultFrame })
-                local senderDisplayName = contactNameFor(targetProfile, active.phoneNumber, active.phoneNumber)
-                local incomingMessage = {
-                    id = messageId, convId = conversationId, ['from'] = 'them', sender = active.phoneNumber,
-                    text = senderMessage.text, type = senderMessage.type, mediaUrl = senderMessage.mediaUrl,
-                    replyToId = senderMessage.replyToId, time = senderMessage.time, status = 'delivered'
-                }
-                appendConversation(targetProfile, conversationId, active.phoneNumber, incomingMessage, true)
-                saveProfile(targetPhoneId, targetProfile)
-                local targetSrc, targetIsSecondary, targetItem = onlineSourceForPhoneId(targetPhoneId, false)
-                if targetSrc then
-                    if targetIsSecondary then
-                        local targetItemMetadata = targetItem and type(targetItem.metadata) == 'table' and targetItem.metadata or {}
-                        TriggerClientEvent('nexus-phone:secondaryNotification', targetSrc, {
-                            kind = 'notification',
-                            id = messageId,
-                            deviceId = targetProfile.deviceId or targetPhoneId,
-                            phoneId = targetPhoneId,
-                            phoneNumber = targetNumber,
-                            frameId = targetItemMetadata.phoneFrame or frameForItem(targetItem and targetItem.name) or targetProfile.defaultFrame or Config.DefaultFrame,
-                            phoneLabel = targetItemMetadata.label,
-                            appId = 'messages',
-                            title = senderDisplayName or active.phoneNumber,
-                            body = incomingMessage.text,
-                            tile = 'bg-gradient-to-br from-app-blue to-app-sky',
-                            payload = { conversationId = conversationId, convId = conversationId },
-                        })
-                    else
-                        TriggerClientEvent('nexus-phone:receiveMessage', targetSrc, incomingMessage)
+        processedMessageRequests[src] = processedMessageRequests[src] or {}
+        local cached = processedMessageRequests[src][requestId]
+        if cached then
+            TriggerClientEvent('nexus-phone:messageAck', src, cached)
+        else
+            local rawTargets = type(data.targetNumbers) == 'table' and data.targetNumbers or { data.to or data.number or data.recipient }
+            local targets, seenTargets = {}, {}
+            for _, rawTarget in ipairs(rawTargets) do
+                local normalizedTarget = normalizePhoneNumber(rawTarget)
+                if normalizedTarget and normalizedTarget ~= '' and not seenTargets[normalizedTarget] then
+                    seenTargets[normalizedTarget] = true
+                    targets[#targets + 1] = normalizedTarget
+                end
+            end
+
+            local conversationId = tostring(data.convId or ('sms-' .. active.phoneNumber .. '-' .. (targets[1] or 'unknown'))):sub(1, 128)
+            local messageId = ('msg-%d-%06d'):format(os.time(), math.random(0, 999999))
+
+            local liveLocationData = nil
+            if type(data.liveLocationData) == 'table' then
+                local liveSessionId = tostring(data.liveLocationData.sessionId or ''):sub(1, 96)
+                local liveSession = liveMapSessions[liveSessionId]
+                if liveSession and liveSession.ownerSource == src and liveSession.active ~= false then
+                    local last = liveSession.lastPoint or {}
+                    liveLocationData = {
+                        sessionId = liveSessionId,
+                        ownerNumber = active.phoneNumber,
+                        label = tostring(data.liveLocationData.label or liveSession.label or ''):sub(1, 128),
+                        expiresAt = tonumber(liveSession.expiresAt),
+                        active = true,
+                        last = {
+                            x = tonumber(last.x), y = tonumber(last.y), z = tonumber(last.z),
+                            heading = tonumber(last.heading),
+                            label = tostring(data.liveLocationData.label or liveSession.label or ''):sub(1, 128),
+                        },
+                    }
+                end
+            end
+
+            local senderMessage = {
+                id = messageId, convId = conversationId, ['from'] = 'me',
+                text = tostring(data.content or data.text or data.message or ''):sub(1, 8000),
+                type = data.msgType or 'text', mediaUrl = data.mediaUrl, replyToId = data.replyToId,
+                contactData = type(data.contactData) == 'table' and data.contactData or nil,
+                locationData = type(data.locationData) == 'table' and {
+                    x = tonumber(data.locationData.x),
+                    y = tonumber(data.locationData.y),
+                    label = tostring(data.locationData.label or ''):sub(1, 128),
+                } or nil,
+                liveLocationData = liveLocationData,
+                time = os.date('%H:%M'), status = 'delivered', requestId = requestId
+            }
+
+            local deliveredTargets = 0
+            local senderAppended = false
+            local firstTarget = targets[1]
+
+            for _, targetNumber in ipairs(targets) do
+                local targetPhoneId = GetResourceKvpString(key('number-owner', targetNumber))
+                if targetPhoneId then
+                    if not senderAppended then
+                        local targetDisplayName = contactNameFor(profile, targetNumber, targetNumber)
+                        appendConversation(profile, conversationId, targetNumber, senderMessage, false, targetDisplayName)
+                        senderAppended = true
+                    end
+
+                    local targetProfile = loadProfile({ phoneId = targetPhoneId, phoneDeviceId = targetPhoneId, phoneNumber = targetNumber, phoneFrame = Config.DefaultFrame })
+                    local senderDisplayName = contactNameFor(targetProfile, active.phoneNumber, active.phoneNumber)
+                    local incomingMessage = {
+                        id = messageId, convId = conversationId, ['from'] = 'them', sender = active.phoneNumber,
+                        senderName = senderDisplayName,
+                        text = senderMessage.text, type = senderMessage.type, mediaUrl = senderMessage.mediaUrl,
+                        replyToId = senderMessage.replyToId, contactData = senderMessage.contactData,
+                        locationData = senderMessage.locationData,
+                        liveLocationData = senderMessage.liveLocationData,
+                        time = senderMessage.time, status = 'delivered', requestId = requestId
+                    }
+                    local _, wasInserted = appendConversation(targetProfile, conversationId, active.phoneNumber, incomingMessage, true, senderDisplayName)
+                    saveProfile(targetPhoneId, targetProfile)
+                    deliveredTargets = deliveredTargets + 1
+
+                    if wasInserted then
+                        local targetSrc, targetIsSecondary, targetItem = onlineSourceForPhoneId(targetPhoneId, false)
+                        if targetSrc then
+                            if targetIsSecondary then
+                                local targetItemMetadata = targetItem and type(targetItem.metadata) == 'table' and targetItem.metadata or {}
+                                TriggerClientEvent('nexus-phone:secondaryNotification', targetSrc, {
+                                    kind = 'notification', id = messageId, deviceId = targetProfile.deviceId or targetPhoneId,
+                                    phoneId = targetPhoneId, phoneNumber = targetNumber,
+                                    frameId = targetItemMetadata.phoneFrame or frameForItem(targetItem and targetItem.name) or targetProfile.defaultFrame or Config.DefaultFrame,
+                                    phoneLabel = targetItemMetadata.label, appId = 'messages',
+                                    title = senderDisplayName or active.phoneNumber, body = incomingMessage.text,
+                                    tile = 'bg-gradient-to-br from-app-blue to-app-sky',
+                                    payload = {
+                                        conversationId = conversationId,
+                                        convId = conversationId,
+                                        number = active.phoneNumber,
+                                        senderName = senderDisplayName or active.phoneNumber,
+                                        messageId = messageId,
+                                        notificationGroupKey = conversationId,
+                                        messageLines = {
+                                            { id = messageId, text = incomingMessage.text, time = incomingMessage.time }
+                                        },
+                                    },
+                                })
+                            else
+                                TriggerClientEvent('nexus-phone:receiveMessage', targetSrc, incomingMessage)
+                            end
+                        end
                     end
                 end
             end
+
+            if senderAppended then saveProfile(active.phoneId, profile) end
+
+            local ack = {
+                ok = deliveredTargets > 0,
+                requestId = requestId,
+                clientMessageId = clientMessageId,
+                messageId = messageId,
+                convId = conversationId,
+                deliveredTargets = deliveredTargets,
+                error = deliveredTargets > 0 and nil or 'recipient_unavailable',
+                phoneId = active.phoneId,
+                deviceId = active.deviceId,
+            }
+            processedMessageRequests[src][requestId] = ack
+            TriggerClientEvent('nexus-phone:messageAck', src, ack)
+
+            SetTimeout(30000, function()
+                if processedMessageRequests[src] then
+                    processedMessageRequests[src][requestId] = nil
+                    if next(processedMessageRequests[src]) == nil then processedMessageRequests[src] = nil end
+                end
+            end)
         end
-        saveProfile(active.phoneId, profile)
     elseif action == 'startCall' then
         startPhoneCall(src, data)
     elseif action == 'answerCall' then
@@ -1705,6 +2219,7 @@ end)
 AddEventHandler('playerDropped', function()
     finishCall(source, 'disconnected')
     callStartCooldowns[source] = nil
+    processedMessageRequests[source] = nil
     activeDevices[source] = nil
 end)
 

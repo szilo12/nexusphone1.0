@@ -19,6 +19,15 @@ type HiddenPhonePeekProps = {
 
 const appIdForRegistry = (appId: string) => (appId === "calls" ? "phone" : appId);
 
+const messageLinesForPeek = (notification: any) => {
+  const raw = notification?.payload?.messageLines;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((line: any) => ({ id: line?.id ? String(line.id) : undefined, text: String(line?.text ?? line?.body ?? "").trim() }))
+    .filter((line: { text: string }) => line.text.length > 0)
+    .slice(-3);
+};
+
 export function HiddenPhonePeek({
   config,
   onOpenNotification,
@@ -48,9 +57,10 @@ export function HiddenPhonePeek({
 
     setNotificationVisible(true);
     const duration = Math.max(500, Number(config.notificationDurationMs) || 3000);
+    const notificationId = latestHeadsUp.id;
     const timer = window.setTimeout(() => {
       setNotificationVisible(false);
-      clearHeadsUp();
+      clearHeadsUp(notificationId);
     }, duration);
     return () => window.clearTimeout(timer);
   }, [clearHeadsUp, config.enabled, config.notificationDurationMs, config.showNotifications, dndMode, latestHeadsUp]);
@@ -79,9 +89,10 @@ export function HiddenPhonePeek({
   );
   const AppIcon = app?.icon;
   const displayName = callState?.name || callState?.number || "Ismeretlen hívó";
+  const headsUpMessageLines = latestHeadsUp ? messageLinesForPeek(latestHeadsUp) : [];
 
   return (
-    <AnimatePresence>
+    <AnimatePresence mode="wait" initial={false}>
       {mode && (
         <motion.div
           key={mode === "call" ? `call-${callState?.callId || callState?.number}` : `notification-${latestHeadsUp?.id}`}
@@ -117,7 +128,15 @@ export function HiddenPhonePeek({
                       <strong className="truncate text-[13px] font-bold">{latestHeadsUp.title}</strong>
                       <span className="shrink-0 text-[9px] text-white/45">most</span>
                     </span>
-                    <span className="mt-1.5 line-clamp-2 block text-[12px] leading-[1.35] text-white/70">{latestHeadsUp.body}</span>
+                    {headsUpMessageLines.length > 0 ? (
+                      <span className="mt-1.5 block space-y-0.5">
+                        {headsUpMessageLines.map((line: any, index: number) => (
+                          <span key={line.id || index} className="block truncate text-[11px] leading-[1.3] text-white/75">{line.text}</span>
+                        ))}
+                      </span>
+                    ) : (
+                      <span className="mt-1.5 line-clamp-2 block text-[12px] leading-[1.35] text-white/70">{latestHeadsUp.body}</span>
+                    )}
                     <span className="mt-2 flex items-center gap-1 text-[9px] font-semibold uppercase tracking-[0.14em] text-cyan-300/90">
                       Megnyitás <Check className="h-3 w-3" />
                     </span>

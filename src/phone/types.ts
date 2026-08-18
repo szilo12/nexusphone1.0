@@ -35,10 +35,20 @@ export type ChatMessage = {
   type?: "text" | "image" | "video" | "voice" | "gif" | "location" | "contact";
   mediaUrl?: string;
   replyToId?: string;
-  status?: "sending" | "delivered" | "read";
+  status?: "sending" | "delivered" | "read" | "failed";
+  requestId?: string;
   reactions?: MessageReaction[];
   contactData?: { name: string; number: string; avatar?: string };
   locationData?: { x: number; y: number; label?: string };
+  liveLocationData?: {
+    sessionId: string;
+    ownerNumber?: string;
+    ownerName?: string;
+    label?: string;
+    expiresAt?: number;
+    active?: boolean;
+    last?: { x: number; y: number; z?: number; heading?: number; label?: string };
+  };
 };
 
 export type Conversation = {
@@ -68,6 +78,7 @@ export type PhoneNotification = {
 export type CallState = {
   active: boolean;
   callId?: string;
+  requestId?: string;
   name: string;
   number: string;
   incoming: boolean;
