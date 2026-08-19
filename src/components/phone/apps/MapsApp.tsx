@@ -122,7 +122,7 @@ function calculateEta(meters: number | null): string {
 }
 
 export function MapsApp({ onBack }: { onBack: () => void }) {
-  const { t, notify, appPayload, openApp } = usePhone();
+  const { t, notify, appPayload, contacts, ensureConversation, sendMessage } = usePhone();
   const [position, setPosition] = useState<GtaCoordinate | null>(null);
   const [mapConfig, setMapConfig] = useState<NexusMapRuntimeConfig>(DEFAULT_NEXUS_MAP_CONFIG);
   const [mapStyle, setMapStyle] = useState<NexusMapStyle>("render");
@@ -135,7 +135,10 @@ export function MapsApp({ onBack }: { onBack: () => void }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [saveModalOpen, setSaveModalOpen] = useState(false);
   const [saveNameInput, setSaveNameInput] = useState("");
-  const [activeWaypoint, setActiveWaypoint] = useState<{ x: number; y: number; name: string } | null>(null);
+  const [shareTarget, setShareTarget] = useState<{ x: number; y: number; label: string } | null>(null);
+  const [shareRecipients, setShareRecipients] = useState<string[]>([]);
+  const [categoriesExpanded, setCategoriesExpanded] = useState(false);
+  const [activeWaypoint, setActiveWaypoint] = useState<{ x: number; y: number; name: string; roadDistance?: number } | null>(null);
   const [liveLocations, setLiveLocations] = useState<Record<string, LiveLocationPoint>>({});
   const [vehicles, setVehicles] = useState<OwnedVehicle[]>(MOCK_VEHICLES);
   const [savedLocations, setSavedLocations] = useState<SavedLocation[]>(() => {
@@ -326,13 +329,17 @@ export function MapsApp({ onBack }: { onBack: () => void }) {
   }, [query, selectedCategory, vehicles]);
 
   const routeTo = async (coords: { x: number; y: number }, name: string) => {
-    await fetchNui("maps:setWaypoint", coords);
-    setActiveWaypoint({ x: coords.x, y: coords.y, name });
-    const dist = gtaDistance(position, coords);
+    // 1. Set the in-game GPS waypoint (returns travel distance from GTA)
+    const waypointRes = await fetchNui<{ ok?: boolean; distance?: number }>("maps:setWaypoint", coords);
+    const roadDist = (waypointRes && typeof waypointRes.distance === "number" && waypointRes.distance > 0)
+      ? waypointRes.distance
+      : gtaDistance(position, coords);
+
+    setActiveWaypoint({ x: coords.x, y: coords.y, name, roadDistance: roadDist || undefined });
     notify({
       appId: "maps",
       title: "GPS Útvonal Indítva",
-      body: `${name} • ${formatDistance(dist)} (${calculateEta(dist)})`,
+      body: `${name} • ${formatDistance(roadDist)} (${calculateEta(roadDist)})`,
       tile: "bg-blue-600 text-white",
     });
   };
@@ -413,14 +420,25 @@ export function MapsApp({ onBack }: { onBack: () => void }) {
     });
   };
 
-  const handleShareInMessages = (coords: { x: number; y: number }, label: string) => {
-    openApp("messages", {
-      shareLocation: {
-        x: coords.x,
-        y: coords.y,
-        label,
-      },
+  const openSharePicker = (coords: { x: number; y: number }, label: string) => {
+    setShareTarget({ x: coords.x, y: coords.y, label });
+    setShareRecipients([]);
+  };
+
+  const sendSharedLocation = () => {
+    if (!shareTarget || !shareRecipients.length) return;
+    const recipients = contacts.filter((contact) => shareRecipients.includes(contact.id) && !contact.blocked);
+    recipients.forEach((contact) => {
+      const conversationId = ensureConversation(contact.number, contact.name);
+      sendMessage(conversationId, {
+        type: "location",
+        text: `📍 ${shareTarget.label}`,
+        locationData: { x: shareTarget.x, y: shareTarget.y, label: shareTarget.label },
+      });
     });
+    notify({ appId: "maps", title: "Helyszín megosztva", body: `${shareTarget.label} · ${recipients.length} kontakt`, tile: "bg-app-blue" });
+    setShareTarget(null);
+    setShareRecipients([]);
   };
 
   const onMapClick = useCallback((coords: { x: number; y: number }) => {
@@ -434,8 +452,45 @@ export function MapsApp({ onBack }: { onBack: () => void }) {
     return gtaDistance(position, selectedMarker);
   }, [selectedMarker, position]);
 
+  const [routePathPoints, setRoutePathPoints] = useState<Array<{ x: number; y: number }>>([]);
+
+  useEffect(() => {
+    if (!position || !activeWaypoint) {
+      setRoutePathPoints([]);
+      return;
+    }
+
+    let cancelled = false;
+    void fetchNui<{ ok?: boolean; path?: Array<{ x: number; y: number }>; roadDistance?: number; visualAvailable?: boolean }>("maps:getRoutePath", {
+      startX: position.x,
+      startY: position.y,
+      endX: activeWaypoint.x,
+      endY: activeWaypoint.y,
+    }).then((res) => {
+      if (cancelled) return;
+      if (res?.visualAvailable && Array.isArray(res.path) && res.path.length >= 2) {
+        setRoutePathPoints(res.path);
+      }
+      // Update ETA with accurate road distance from GTA's travel distance native
+      if (res?.roadDistance && res.roadDistance > 0) {
+        setActiveWaypoint((prev) => prev ? { ...prev, roadDistance: res.roadDistance } : prev);
+      }
+    });
+
+    return () => { cancelled = true; };
+  }, [position?.x, position?.y, activeWaypoint?.x, activeWaypoint?.y]);
+
+  const currentRouteLine = useMemo(() => {
+    if (!position || !activeWaypoint || routePathPoints.length < 2) return null;
+    return {
+      start: { x: position.x, y: position.y },
+      end: { x: activeWaypoint.x, y: activeWaypoint.y },
+      path: routePathPoints,
+    };
+  }, [position?.x, position?.y, activeWaypoint?.x, activeWaypoint?.y, routePathPoints]);
+
   return (
-    <AppScreen title="Térkép" onBack={onBack} className="bg-slate-950 text-white font-sans">
+    <AppScreen title="Térkép" onBack={onBack} className="bg-white text-slate-950 font-sans">
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         {/* Full Viewport Map Canvas */}
         <GtaMap
@@ -444,6 +499,7 @@ export function MapsApp({ onBack }: { onBack: () => void }) {
           followTarget={followTarget}
           markers={markers}
           selectedMarkerId={activeMarkerId}
+          routeLine={currentRouteLine}
           config={mapConfig}
           style={mapStyle}
           height="100%"
@@ -462,7 +518,7 @@ export function MapsApp({ onBack }: { onBack: () => void }) {
 
         {/* 🌟 FUTURISTIC FLOATING TOP ISLAND BAR */}
         <div className="pointer-events-none absolute left-3 right-3 top-3 z-[9950] space-y-1.5">
-          <div className="pointer-events-auto flex items-center gap-2 rounded-2xl border border-white/15 bg-slate-900/90 p-1.5 shadow-2xl backdrop-blur-2xl">
+          <div className="pointer-events-auto flex items-center gap-2 rounded-[22px] border border-slate-200 bg-white/95 p-2 shadow-xl backdrop-blur-2xl">
             {/* Search Input */}
             <div className="relative flex-1">
               <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-sky-400" />
@@ -471,17 +527,17 @@ export function MapsApp({ onBack }: { onBack: () => void }) {
                 onFocus={() => setDrawerOpen(true)}
                 onChange={(event) => { setQuery(event.target.value); setDrawerOpen(true); }}
                 placeholder="Keresés..."
-                className="w-full bg-transparent py-1.5 pl-8 pr-7 text-[11px] font-semibold text-white outline-none placeholder:text-white/40"
+                className="w-full bg-transparent py-2 pl-8 pr-7 text-[11px] font-semibold text-slate-900 outline-none placeholder:text-slate-400"
               />
               {query && (
                 <button type="button" onClick={() => setQuery("")} className="absolute right-2 top-1/2 -translate-y-1/2 text-white/40 hover:text-white">
-                  <X className="h-3.5 w-3.5" />
+                  <X className="h-3.5 w-3.5 text-slate-400" />
                 </button>
               )}
             </div>
 
             {/* Rotating Compass Badge */}
-            <div className="flex items-center gap-1.5 rounded-xl bg-sky-500/15 border border-sky-500/30 px-2.5 py-1 text-sky-300">
+            <div className="flex items-center gap-1.5 rounded-xl bg-slate-100 border border-slate-200 px-2.5 py-1 text-slate-700">
               <Compass
                 className="h-3.5 w-3.5 transition-transform duration-300"
                 style={{ transform: `rotate(${position?.heading ? (360 - position.heading) % 360 : 0}deg)` }}
@@ -493,7 +549,7 @@ export function MapsApp({ onBack }: { onBack: () => void }) {
             <button
               type="button"
               onClick={cycleMapStyle}
-              className="flex items-center gap-1 rounded-xl border border-purple-500/30 bg-purple-500/20 px-2.5 py-1 text-[9.5px] font-black text-purple-300 hover:bg-purple-500/30 active:scale-95 transition"
+              className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1 text-[9.5px] font-black text-slate-700 shadow-sm hover:bg-slate-50 active:scale-95 transition"
               title="Váltás Műhold / Radar / Atlasz között"
             >
               <Layers className="h-3 w-3" />
@@ -509,15 +565,16 @@ export function MapsApp({ onBack }: { onBack: () => void }) {
                   <Navigation className="h-3.5 w-3.5 fill-current animate-pulse" />
                 </div>
                 <span className="truncate text-[10.5px] font-black text-emerald-300">GPS: {activeWaypoint.name}</span>
-                <span className="text-[8.5px] font-bold text-white/70">({formatDistance(gtaDistance(position, activeWaypoint))})</span>
+                <span className="text-[8.5px] font-bold text-white/70">({formatDistance(activeWaypoint.roadDistance ?? null)})</span>
               </div>
               <button type="button" onClick={clearRoute} className="ml-2 rounded-lg bg-rose-500/20 border border-rose-500/30 px-2 py-0.5 text-[8.5px] font-bold text-rose-300 hover:bg-rose-500/30">Törlés</button>
             </div>
           )}
 
-          {/* Ultra-compact Category Pills */}
-          <div className="pointer-events-auto flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5">
-            {CATEGORY_FILTERS.map((cat) => {
+          {/* Modern category dock: no raw horizontal scrollbar. */}
+          <div className="pointer-events-auto rounded-2xl border border-slate-200 bg-white/95 p-1.5 shadow-lg backdrop-blur-xl">
+            <div className="grid grid-cols-4 gap-1">
+            {(categoriesExpanded ? CATEGORY_FILTERS : CATEGORY_FILTERS.slice(0, 3)).map((cat) => {
               const active = selectedCategory === cat.id;
               const Icon = cat.icon;
               return (
@@ -525,10 +582,10 @@ export function MapsApp({ onBack }: { onBack: () => void }) {
                   key={cat.id}
                   type="button"
                   onClick={() => { setSelectedCategory(cat.id); setDrawerOpen(true); }}
-                  className={`flex shrink-0 items-center gap-1 rounded-xl border px-2.5 py-1 text-[9.5px] font-bold shadow-lg transition backdrop-blur-2xl active:scale-95 ${
+                  className={`flex min-w-0 items-center justify-center gap-1 rounded-xl border px-1.5 py-2 text-[9px] font-bold transition active:scale-95 ${
                     active
                       ? "border-sky-400/50 bg-gradient-to-r from-sky-600 to-blue-600 text-white shadow-sky-500/30"
-                      : "border-white/10 bg-slate-900/85 text-white/75 hover:bg-white/10"
+                      : "border-slate-200 bg-white/95 text-slate-700 shadow-md hover:bg-slate-50"
                   }`}
                 >
                   <Icon className="h-3 w-3" />
@@ -536,6 +593,11 @@ export function MapsApp({ onBack }: { onBack: () => void }) {
                 </button>
               );
             })}
+              <button type="button" onClick={() => setCategoriesExpanded((value) => !value)} className="flex items-center justify-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-1.5 py-2 text-[9px] font-bold text-slate-700 transition hover:bg-slate-100">
+                {categoriesExpanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                {categoriesExpanded ? "Kevesebb" : "Több"}
+              </button>
+            </div>
           </div>
         </div>
 
@@ -543,7 +605,7 @@ export function MapsApp({ onBack }: { onBack: () => void }) {
         <div className="absolute bottom-2 left-2 right-2 z-[99999] pointer-events-auto">
           {selectedMarker ? (
             /* Selected Marker Card */
-            <div className="overflow-hidden rounded-[26px] border border-white/20 bg-slate-950/94 p-3 text-white shadow-2xl backdrop-blur-3xl transition-all duration-300 animate-in slide-in-from-bottom-4">
+            <div className="overflow-hidden rounded-[26px] border border-slate-200 bg-white/96 p-3 text-slate-950 shadow-2xl backdrop-blur-3xl transition-all duration-300 animate-in slide-in-from-bottom-4">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl border shadow-lg ${
@@ -555,8 +617,8 @@ export function MapsApp({ onBack }: { onBack: () => void }) {
                     {selectedSaved ? <Star className="h-5 w-5 fill-current" /> : selectedVehicle ? <Car className="h-5 w-5" /> : selectedMarker.kind === "live" ? <Radio className="h-5 w-5" /> : selectedPoi ? (() => { const Icon = selectedPoi.icon; return <Icon className="h-5 w-5" />; })() : <MapPin className="h-5 w-5" />}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-[12px] font-black tracking-tight text-white">{selectedMarker.label || "Kijelölt Hely"}</p>
-                    <p className="text-[9px] font-bold text-white/60">
+                    <p className="truncate text-[12px] font-black tracking-tight text-slate-950">{selectedMarker.label || "Kijelölt Hely"}</p>
+                    <p className="text-[9px] font-bold text-slate-500">
                       <span className="text-sky-400 font-extrabold">{formatDistance(distanceToSelected)}</span> · <span className="text-emerald-400 font-extrabold">{calculateEta(distanceToSelected)}</span>
                     </p>
                   </div>
@@ -574,14 +636,14 @@ export function MapsApp({ onBack }: { onBack: () => void }) {
 
                   <button
                     type="button"
-                    onClick={() => handleShareInMessages({ x: selectedMarker.x, y: selectedMarker.y }, selectedMarker.label || "Helyszín")}
-                    className="grid h-9 w-9 place-items-center rounded-xl border border-white/15 bg-white/10 text-white hover:bg-white/20 active:scale-95 transition"
+                    onClick={() => openSharePicker({ x: selectedMarker.x, y: selectedMarker.y }, selectedMarker.label || "Helyszín")}
+                    className="grid h-9 w-9 place-items-center rounded-xl border border-slate-200 bg-white text-slate-700 shadow-sm hover:bg-slate-50 active:scale-95 transition"
                     title="Megosztás"
                   >
                     <Share2 className="h-4 w-4" />
                   </button>
 
-                  <button type="button" onClick={() => { setActiveMarkerId(null); setCustomPin(null); }} className="rounded-full bg-white/10 p-1 text-white/50 hover:text-white">
+                  <button type="button" onClick={() => { setActiveMarkerId(null); setCustomPin(null); }} className="rounded-full bg-slate-100 p-1 text-slate-500 hover:text-slate-950">
                     <X className="h-4 w-4" />
                   </button>
                 </div>
@@ -589,11 +651,11 @@ export function MapsApp({ onBack }: { onBack: () => void }) {
             </div>
           ) : (
             /* Minimal Bottom Bar (Leaves 90% map clear!) */
-            <div className="flex items-center justify-between gap-2 rounded-full border border-white/15 bg-slate-950/92 px-3.5 py-2 text-white shadow-2xl backdrop-blur-2xl">
+            <div className="flex items-center justify-between gap-2 rounded-full border border-slate-200 bg-white/96 px-3.5 py-2 text-slate-950 shadow-2xl backdrop-blur-2xl">
               <button
                 type="button"
                 onClick={() => setDrawerOpen((val) => !val)}
-                className="flex items-center gap-2 text-[10.5px] font-extrabold text-white hover:text-sky-400 transition"
+                className="flex items-center gap-2 text-[10.5px] font-extrabold text-slate-900 hover:text-sky-600 transition"
               >
                 <MapPin className="h-4 w-4 text-sky-400" />
                 <span>Helyszínek ({POIS.length + savedLocations.length})</span>
@@ -745,6 +807,30 @@ export function MapsApp({ onBack }: { onBack: () => void }) {
                 <button type="button" onClick={() => setSaveModalOpen(false)} className="flex-1 rounded-xl bg-white/10 py-2.5 text-[10.5px] font-extrabold text-white/70 hover:bg-white/20 transition">Mégse</button>
                 <button type="button" onClick={confirmSaveLocation} className="flex-1 rounded-xl bg-gradient-to-r from-blue-600 to-sky-500 py-2.5 text-[10.5px] font-extrabold text-white transition shadow-md">Mentés</button>
               </div>
+            </div>
+          </div>
+        )}
+
+        {shareTarget && (
+          <div className="absolute inset-0 z-[100001] flex items-end bg-slate-950/35 p-2 backdrop-blur-sm">
+            <div className="w-full overflow-hidden rounded-[28px] border border-slate-200 bg-white p-4 text-slate-950 shadow-2xl animate-in slide-in-from-bottom-5">
+              <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-200" />
+              <div className="flex items-start justify-between gap-3">
+                <div><p className="text-[15px] font-black">Helyszín megosztása</p><p className="mt-0.5 truncate text-[10px] font-semibold text-slate-500">📍 {shareTarget.label}</p></div>
+                <button type="button" onClick={() => setShareTarget(null)} className="rounded-full bg-slate-100 p-1.5 text-slate-500"><X className="h-4 w-4" /></button>
+              </div>
+              <div className="mt-3 max-h-48 space-y-1 overflow-y-auto pr-1">
+                {contacts.filter((contact) => !contact.blocked).map((contact) => {
+                  const selected = shareRecipients.includes(contact.id);
+                  return <button key={contact.id} type="button" onClick={() => setShareRecipients((current) => selected ? current.filter((id) => id !== contact.id) : [...current, contact.id])} className={`flex w-full items-center gap-2 rounded-2xl border p-2 text-left transition ${selected ? "border-blue-500 bg-blue-50" : "border-slate-100 hover:bg-slate-50"}`}>
+                    <span className="grid h-8 w-8 place-items-center rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 text-[10px] font-black text-white">{contact.name.slice(0, 2).toUpperCase()}</span>
+                    <span className="min-w-0 flex-1"><span className="block truncate text-[11px] font-black">{contact.name}</span><span className="block text-[9px] text-slate-500">{contact.number}</span></span>
+                    <span className={`grid h-5 w-5 place-items-center rounded-full border ${selected ? "border-blue-600 bg-blue-600 text-white" : "border-slate-300"}`}>{selected && <Check className="h-3.5 w-3.5" />}</span>
+                  </button>;
+                })}
+                {!contacts.filter((contact) => !contact.blocked).length && <p className="py-5 text-center text-[11px] font-medium text-slate-500">Nincs megosztható kontakt.</p>}
+              </div>
+              <button type="button" disabled={!shareRecipients.length} onClick={sendSharedLocation} className="mt-3 flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-blue-600 to-sky-500 py-3 text-[11px] font-black text-white shadow-lg disabled:cursor-not-allowed disabled:opacity-40"><Share2 className="h-4 w-4" /> Küldés ({shareRecipients.length})</button>
             </div>
           </div>
         )}

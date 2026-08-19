@@ -460,6 +460,28 @@ RegisterNUICallback('callAudioSettings', function(data, cb)
     cb({ ok = true, speaker = speaker, muted = muted })
 end)
 
+-- WebRTC signalling is relayed only while this player is an authenticated
+-- participant of the active Nexus call. Media itself stays peer-to-peer.
+RegisterNUICallback('callWebRTC', function(data, cb)
+    data = type(data) == 'table' and data or {}
+    local context = currentDeviceContext()
+    if not context or not callActive or not callId then
+        cb({ ok = false, error = 'no_active_call' })
+        return
+    end
+    TriggerServerEvent('nexus-phone:calls:webrtcSignal', {
+        callId = callId, deviceId = context.deviceId, phoneId = context.phoneId,
+        signal = data.signal,
+    })
+    cb({ ok = true })
+end)
+
+RegisterNetEvent('nexus-phone:callWebRTCSignal', function(payload)
+    payload = type(payload) == 'table' and payload or {}
+    if not matchesActiveDevice(payload) or tostring(payload.callId or '') ~= tostring(callId or '') then return end
+    SendNUIMessage({ action = 'callWebRTCSignal', payload = payload })
+end)
+
 RegisterNetEvent('nexus-phone:client:callNumber', function(number, name)
     local context = currentDeviceContext()
     if number and context then TriggerServerEvent('nexus-phone:calls:start', {

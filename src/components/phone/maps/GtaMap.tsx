@@ -32,6 +32,11 @@ type GtaMapProps = {
   controls?: boolean;
   followPlayer?: boolean;
   smoothMotion?: boolean;
+  routeLine?: {
+    start: { x: number; y: number };
+    end: { x: number; y: number };
+    path?: Array<{ x: number; y: number }>;
+  } | null;
   className?: string;
   onStyleChange?: (style: NexusMapStyle) => void;
   onMarkerClick?: (marker: GtaMapMarker) => void;
@@ -64,25 +69,85 @@ function playerDivIcon(heading?: number) {
   const rotation = typeof heading === "number" ? (360 - heading) % 360 : 0;
   const showHeading = typeof heading === "number";
   const html = `
-    <div style="position:relative;width:28px;height:28px;display:grid;place-items:center;">
-      ${showHeading ? `<div style="position:absolute;width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:12px solid rgba(12,121,254,0.7);top:-2px;transform:rotate(${rotation}deg);transform-origin:50% 16px;transition:transform 0.1s linear;"></div>` : ""}
-      <div style="width:16px;height:16px;border-radius:50%;background:#0C79FE;border:2.5px solid #ffffff;box-shadow:0 0 10px rgba(12,121,254,0.7);z-index:2;"></div>
+    <div style="position:relative;width:40px;height:40px;display:grid;place-items:center;">
+      <!-- Accuracy / pulse ring -->
+      <div style="position:absolute;width:40px;height:40px;border-radius:50%;background:rgba(26,115,232,0.18);animation:nexus-pulse 2s ease-out infinite;"></div>
+      <!-- Heading cone -->
+      ${showHeading ? `
+        <div style="position:absolute;width:0;height:0;
+          border-left:7px solid transparent;
+          border-right:7px solid transparent;
+          border-bottom:16px solid rgba(26,115,232,0.55);
+          top:0px;
+          transform:rotate(${rotation}deg);
+          transform-origin:50% 20px;
+          transition:transform 0.15s linear;"></div>` : ""}
+      <!-- White border -->
+      <div style="width:20px;height:20px;border-radius:50%;background:#1a73e8;border:3px solid #ffffff;box-shadow:0 2px 8px rgba(26,115,232,0.6);z-index:2;"></div>
     </div>
   `;
   return L.divIcon({
     html,
     className: "nexus-player-marker-icon",
-    iconSize: [28, 28],
-    iconAnchor: [14, 14],
+    iconSize: [40, 40],
+    iconAnchor: [20, 20],
   });
 }
 
-function locationIcon(marker: GtaMapMarker) {
-  const size: [number, number] = marker.kind === "live" || marker.kind === "shared" ? [30, 30] : [25, 25];
-  return new L.Icon({
-    iconUrl: LB_LOCATION_ICON,
-    popupAnchor: [0, 0],
-    iconSize: size,
+function locationIcon(marker: GtaMapMarker, isSelected = false) {
+  let bgGradient = "linear-gradient(135deg, #0C79FE, #0055c4)";
+  let shadowColor = "rgba(12, 121, 254, 0.4)";
+  let iconSvg = `<path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7z" fill="currentColor"/>`;
+
+  if (marker.id === "custom-pin") {
+    bgGradient = "linear-gradient(135deg, #EF4444, #DC2626)";
+    shadowColor = "rgba(239, 68, 68, 0.5)";
+    iconSvg = `<path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 110-5 2.5 2.5 0 010 5z" fill="white"/>`;
+  } else if (marker.id.startsWith("saved-")) {
+    bgGradient = "linear-gradient(135deg, #F59E0B, #D97706)";
+    shadowColor = "rgba(245, 158, 11, 0.5)";
+    iconSvg = `<path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" fill="white"/>`;
+  } else if (marker.kind === "vehicle") {
+    bgGradient = "linear-gradient(135deg, #8B5CF6, #7C3AED)";
+    shadowColor = "rgba(139, 92, 246, 0.5)";
+    iconSvg = `<path d="M18.92 6.01C18.72 5.42 18.16 5 17.5 5h-11c-.66 0-1.21.42-1.42 1.01L3 12v8c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h12v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-8l-2.08-5.99zM6.5 16c-.83 0-1.5-.67-1.5-1.5S5.67 13 6.5 13s1.5.67 1.5 1.5S7.33 16 6.5 16zm11 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zM5 11l1.5-4.5h11L19 11H5z" fill="white"/>`;
+  } else if (marker.tone === "red") {
+    bgGradient = "linear-gradient(135deg, #F43F5E, #E11D48)";
+    shadowColor = "rgba(244, 63, 94, 0.5)";
+    iconSvg = `<path d="M19 10.5h-5.5V5h-3v5.5H5v3h5.5V19h3v-5.5H19v-3z" fill="white"/>`;
+  } else if (marker.tone === "blue") {
+    bgGradient = "linear-gradient(135deg, #2563EB, #1D4ED8)";
+    shadowColor = "rgba(37, 99, 235, 0.5)";
+    iconSvg = `<path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-5.45 9-12V5l-9-4z" fill="white"/>`;
+  } else if (marker.tone === "amber") {
+    bgGradient = "linear-gradient(135deg, #D97706, #B45309)";
+    shadowColor = "rgba(217, 119, 6, 0.5)";
+    iconSvg = `<path d="M22.7 19l-9.1-9.1c.9-2.3.4-5-1.5-6.9-2.1-2.1-5.5-2.5-8.1-.9l4.5 4.5-3.1 3.1-4.5-4.5c-1.6 2.6-1.2 6 .9 8.1 1.9 1.9 4.6 2.4 6.9 1.5l9.1 9.1c.4.4 1 .4 1.4 0l1.4-1.4c.4-.4.4-1 0-1.4z" fill="white"/>`;
+  } else if (marker.tone === "purple") {
+    bgGradient = "linear-gradient(135deg, #9333EA, #7E22CE)";
+    shadowColor = "rgba(147, 51, 234, 0.5)";
+    iconSvg = `<path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-6 15H6v-2h7v2zm5-4H6v-2h12v2zm0-4H6V8h12v2z" fill="white"/>`;
+  } else if (marker.tone === "green") {
+    bgGradient = "linear-gradient(135deg, #10B981, #059669)";
+    shadowColor = "rgba(16, 185, 129, 0.5)";
+    iconSvg = `<path d="M4 10v7h3v-7H4zm6 0v7h3v-7h-3zM2 22h19v-3H2v3zm14-12v7h3v-7h-3zm-5-7L2 7v1h19V7l-10-5z" fill="white"/>`;
+  }
+
+  const scale = isSelected ? "scale(1.25)" : "scale(1)";
+  const html = `
+    <div style="position:relative;width:34px;height:40px;display:flex;flex-direction:column;align-items:center;transform:${scale};transition:transform 0.2s cubic-bezier(0.34,1.56,0.64,1);cursor:pointer;">
+      <div style="width:34px;height:34px;border-radius:12px;background:${bgGradient};border:2px solid #ffffff;box-shadow:0 6px 16px ${shadowColor};display:grid;place-items:center;">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none">${iconSvg}</svg>
+      </div>
+      <div style="width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-top:6px solid #ffffff;margin-top:-1px;"></div>
+    </div>
+  `;
+
+  return L.divIcon({
+    html,
+    className: "nexus-custom-marker-pin",
+    iconSize: [34, 40],
+    iconAnchor: [17, 40],
   });
 }
 
@@ -112,6 +177,8 @@ export function GtaMap({
   interactive = true,
   controls = true,
   followPlayer = true,
+  smoothMotion = true,
+  routeLine,
   className = "",
   onStyleChange,
   onMarkerClick,
@@ -123,6 +190,7 @@ export function GtaMap({
   const tileLayerRef = useRef<any>(null);
   const playerMarkerRef = useRef<any>(null);
   const markerLayerRef = useRef<any>(null);
+  const routeLayerRef = useRef<any>(null);
   const onMapClickRef = useRef(onMapClick);
   const onMarkerClickRef = useRef(onMarkerClick);
   const followModeRef = useRef<FollowMode>(followTarget ? "target" : followPlayer ? "player" : "free");
@@ -274,9 +342,10 @@ export function GtaMap({
 
     for (const marker of markers) {
       if (!Number.isFinite(marker.x) || !Number.isFinite(marker.y)) continue;
+      const isSelected = marker.id === selectedMarkerId;
       const item = L.marker([marker.y, marker.x], {
-        icon: locationIcon(marker),
-        zIndexOffset: marker.id === selectedMarkerId ? 800 : marker.kind === "live" ? 700 : 100,
+        icon: locationIcon(marker, isSelected),
+        zIndexOffset: isSelected ? 800 : marker.kind === "live" ? 700 : 100,
       });
 
       const title = escapeHtml(marker.label || "Helyszín");
@@ -299,6 +368,122 @@ export function GtaMap({
       if (marker.id === selectedMarkerId) item.openTooltip();
     }
   }, [markers, selectedMarkerId]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (routeLayerRef.current) {
+      map.removeLayer(routeLayerRef.current);
+      routeLayerRef.current = null;
+    }
+
+    if (!routeLine || !routeLine.start || !routeLine.end) return;
+    if (!Number.isFinite(routeLine.start.x) || !Number.isFinite(routeLine.start.y)) return;
+    if (!Number.isFinite(routeLine.end.x) || !Number.isFinite(routeLine.end.y)) return;
+
+    const startLatLng: [number, number] = [routeLine.start.y, routeLine.start.x];
+    const endLatLng: [number, number] = [routeLine.end.y, routeLine.end.x];
+
+    const routePath: Array<[number, number]> = (Array.isArray(routeLine.path) && routeLine.path.length >= 2)
+      ? routeLine.path.map((pt) => [pt.y, pt.x] as [number, number])
+      : [startLatLng, endLatLng];
+
+    // === Google Maps style route: white casing + blue fill ===
+
+    // 1. White casing / border line (thicker, below)
+    const casingLine = L.polyline(routePath, {
+      color: "#ffffff",
+      weight: 14,
+      opacity: 1,
+      lineCap: "round",
+      lineJoin: "round",
+    });
+
+    // 2. Blue fill line (inner, on top)
+    const fillLine = L.polyline(routePath, {
+      color: "#1a73e8",
+      weight: 9,
+      opacity: 1,
+      lineCap: "round",
+      lineJoin: "round",
+    });
+
+    // 3. Destination pin — Google Maps style red tear-drop
+    const destPinHtml = `
+      <div style="display:flex;flex-direction:column;align-items:center;">
+        <div style="
+          width:32px;height:32px;border-radius:50% 50% 50% 0;
+          background:#ea4335;
+          border:3px solid #fff;
+          box-shadow:0 3px 12px rgba(234,67,53,0.5);
+          transform:rotate(-45deg);
+          display:grid;place-items:center;
+        ">
+          <div style="width:10px;height:10px;border-radius:50%;background:#fff;transform:rotate(45deg);"></div>
+        </div>
+        <div style="width:0;height:0;
+          border-left:5px solid transparent;
+          border-right:5px solid transparent;
+          border-top:8px solid #ea4335;
+          margin-top:-2px;"></div>
+      </div>
+    `;
+    const destPin = L.marker(endLatLng, {
+      icon: L.divIcon({
+        html: destPinHtml,
+        className: "nexus-dest-pin",
+        iconSize: [32, 44],
+        iconAnchor: [16, 44],
+      }),
+      zIndexOffset: 900,
+      interactive: false,
+    });
+
+    // 4. ETA bubble at midpoint of path
+    const midIdx = Math.floor(routePath.length / 2);
+    const midLatLng = routePath[midIdx] || startLatLng;
+    const dx = routeLine.end.x - routeLine.start.x;
+    const dy = routeLine.end.y - routeLine.start.y;
+    const rawDist = Math.sqrt(dx * dx + dy * dy);
+    const distLabel = rawDist < 1000 ? `${Math.max(1, Math.round(rawDist))} m` : `${(rawDist / 1000).toFixed(1)} km`;
+    const etaMins = Math.max(1, Math.ceil(rawDist / 850));
+    const etaLabel = etaMins < 60 ? `${etaMins} perc` : `${Math.floor(etaMins/60)}ó ${etaMins%60}p`;
+    const etaHtml = `
+      <div style="
+        background:#1a73e8;
+        color:#fff;
+        font-family:system-ui,sans-serif;
+        font-size:11px;
+        font-weight:700;
+        padding:5px 10px;
+        border-radius:20px;
+        border:2px solid #fff;
+        box-shadow:0 3px 10px rgba(26,115,232,0.45);
+        white-space:nowrap;
+        text-align:center;
+        line-height:1.3;
+      ">${etaLabel}<br><span style="font-size:9px;font-weight:500;opacity:0.9;">${distLabel}</span></div>
+    `;
+    const etaBubble = L.marker(midLatLng, {
+      icon: L.divIcon({
+        html: etaHtml,
+        className: "nexus-eta-bubble",
+        iconSize: [80, 42],
+        iconAnchor: [40, 21],
+      }),
+      interactive: false,
+    });
+
+    const group = L.layerGroup([casingLine, fillLine, etaBubble, destPin]).addTo(map);
+    routeLayerRef.current = group;
+
+    // Fit both endpoints into view
+    try {
+      const bounds = L.latLngBounds([startLatLng, endLatLng]);
+      map.fitBounds(bounds, { padding: [60, 60], maxZoom: 5, animate: true });
+    } catch {}
+  }, [routeLine?.start?.x, routeLine?.start?.y, routeLine?.end?.x, routeLine?.end?.y, routeLine?.path]);
 
   const recenter = useCallback(() => {
     const map = mapRef.current;

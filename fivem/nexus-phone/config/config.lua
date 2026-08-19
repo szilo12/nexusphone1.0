@@ -227,6 +227,16 @@ Config.Calls = {
     }
 }
 
+-- LB Phone-szerű WebRTC videóhívás. A TURN szervert a szerver tulajdonosa
+-- állítja be; a klienshez soha ne kerüljön API token.
+Config.WebRTC = {
+    Enabled = true,
+    IceServers = {
+        { urls = 'stun:stun.l.google.com:19302' },
+        -- { urls = 'turn:turn.example.com:3478', username = 'USER', credential = 'PASSWORD' },
+    },
+}
+
 --- InstaSnap tesztkornyezet
 --- Ideiglenesen bekapcsolva: a szerver minden resource-indulaskor letrehoz egy
 --- friss, valodi adatbazisbol mukodo teszt Live-ot. A teszt utan allitsd false-ra.

@@ -21,6 +21,8 @@ local CameraState = {
     pitch = 0.0,
     targetYaw = 0.0,
     targetPitch = 0.0,
+    playerTargetHeading = nil,
+    lastPlayerTurnAt = 0,
     orientation = "portrait",
     freeLook = false,
     currentFov = 50.0,
@@ -95,38 +97,71 @@ function CanUseCamera()
     return true, nil
 end
 
---- Telefon prop és animáció beállítása
-local function setupCameraAnimAndProp(isSelfie)
-    local ped = PlayerPedId()
+--- Kamera animáció kiválasztása. Kamera módban a GTA natív, felemelt
+--- kétkezes telefonos tartást használjuk, külön férfi/női dictionaryvel.
+local function getCameraAnimData(ped)
     local animCfg = Config.Camera and Config.Camera.Animation or {}
-    local dict = animCfg.Dict or 'cellphone@'
-    local anim = isSelfie and (animCfg.AnimSelfie or 'cellphone_selfie_read_base') or (animCfg.AnimNormal or 'cellphone_text_read_base')
+    local dict
+
+    if IsPedMale(ped) then
+        dict = animCfg.CameraMaleDict or 'amb@world_human_mobile_film_shocking@male@base'
+    else
+        dict = animCfg.CameraFemaleDict or 'amb@world_human_mobile_film_shocking@female@base'
+    end
+
+    return dict, (animCfg.AnimCamera or 'base')
+end
+
+--- Telefon prop és kamera animáció beállítása
+local function setupCameraAnimAndProp(_isSelfie)
+    local ped = PlayerPedId()
+    if not DoesEntityExist(ped) then return end
+
+    local animCfg = Config.Camera and Config.Camera.Animation or {}
+    local dict, anim = getCameraAnimData(ped)
+    local flag = tonumber(animCfg.AnimFlag) or 49
+    local blendIn = tonumber(animCfg.BlendInSpeed) or 4.0
+    local blendOut = tonumber(animCfg.BlendOutSpeed) or 4.0
+
+    -- A normál telefonolvasó animáció ne keveredjen a kamera tartással.
+    StopAnimTask(ped, animCfg.Dict or 'cellphone@', animCfg.AnimNormal or 'cellphone_text_read_base', 1.0)
 
     if loadAnimDictWithTimeout(dict, 1200) then
-        -- LB Phone-szerű felsőtest animáció: ismétlődik, miközben a ped
-        -- továbbra is sétálhat/futhat az alsótest locomotion animációival.
-        TaskPlayAnim(ped, dict, anim, 3.0, 3.0, -1, 49, 0, false, false, false)
+        TaskPlayAnim(ped, dict, anim, blendIn, blendOut, -1, flag, 0.0, false, false, false)
         RemoveAnimDict(dict)
     elseif Config.Debug then
-        print(('^3[NEXUS PHONE DEBUG] Failed to load anim dict "%s", proceeding without anim.^7'):format(dict))
+        print(('^3[NEXUS PHONE DEBUG] Failed to load camera anim dict "%s", proceeding without anim.^7'):format(dict))
     end
 
     if not CameraState.phoneProp or not DoesEntityExist(CameraState.phoneProp) then
-        local propModel = animCfg.PropModel or 'prop_npc_phone_02'
+        local propModel = animCfg.PropModel or 'prop_phone_cs_frank'
         local hash, loaded = loadModelWithTimeout(propModel, 1200)
         if loaded then
             local coords = GetEntityCoords(ped)
             CameraState.phoneProp = CreateObject(hash, coords.x, coords.y, coords.z, true, true, false)
             SetModelAsNoLongerNeeded(hash)
-            local bone = GetPedBoneIndex(ped, animCfg.Bone or 28422)
-            local offset = animCfg.Offset or vector3(0.0, 0.0, 0.0)
-            local rot = CameraState.orientation == 'landscape'
-                and (animCfg.RotationLandscape or vector3(0.0, 0.0, 90.0))
-                or (animCfg.Rotation or vector3(0.0, 0.0, 0.0))
-            AttachEntityToEntity(CameraState.phoneProp, ped, bone, offset.x, offset.y, offset.z, rot.x, rot.y, rot.z, true, true, false, false, 2, true)
+            SetEntityCollision(CameraState.phoneProp, false, false)
+            SetEntityAsMissionEntity(CameraState.phoneProp, true, true)
         elseif Config.Debug then
             print(('^3[NEXUS PHONE DEBUG] Failed to load prop model "%s", camera active without prop.^7'):format(tostring(propModel)))
         end
+    end
+
+    -- Mindig újra attacholjuk, mert animáció/mód/orientáció váltás után a régi
+    -- transzformáció vizuálisan elcsúszhat.
+    if CameraState.phoneProp and DoesEntityExist(CameraState.phoneProp) then
+        local bone = GetPedBoneIndex(ped, animCfg.Bone or 28422)
+        local offset = animCfg.Offset or vector3(0.0, -0.005, 0.0)
+        local rot = CameraState.orientation == 'landscape'
+            and (animCfg.RotationLandscape or vector3(0.0, 0.0, 90.0))
+            or (animCfg.Rotation or vector3(0.0, 0.0, 0.0))
+
+        AttachEntityToEntity(
+            CameraState.phoneProp, ped, bone,
+            offset.x, offset.y, offset.z,
+            rot.x, rot.y, rot.z,
+            true, true, false, false, 2, true
+        )
     end
 end
 
@@ -167,8 +202,10 @@ end
 local function removeCameraAnimAndProp()
     local ped = PlayerPedId()
     if DoesEntityExist(ped) then
-        StopAnimTask(ped, 'cellphone@', 'cellphone_text_read_base', 2.0)
-        StopAnimTask(ped, 'cellphone@', 'cellphone_selfie_read_base', 2.0)
+        local animCfg = Config.Camera and Config.Camera.Animation or {}
+        StopAnimTask(ped, animCfg.Dict or 'cellphone@', animCfg.AnimNormal or 'cellphone_text_read_base', 2.0)
+        StopAnimTask(ped, animCfg.CameraMaleDict or 'amb@world_human_mobile_film_shocking@male@base', animCfg.AnimCamera or 'base', 2.0)
+        StopAnimTask(ped, animCfg.CameraFemaleDict or 'amb@world_human_mobile_film_shocking@female@base', animCfg.AnimCamera or 'base', 2.0)
     end
     if CameraState.phoneProp and DoesEntityExist(CameraState.phoneProp) then
         DeleteEntity(CameraState.phoneProp)
@@ -176,7 +213,61 @@ local function removeCameraAnimAndProp()
     end
 end
 
+local function updateLocalPhonePropVisibility()
+    if not CameraState.active then return end
+    if not CameraState.phoneProp or not DoesEntityExist(CameraState.phoneProp) then return end
+
+    local animCfg = Config.Camera and Config.Camera.Animation or {}
+    if animCfg.HideLocalPropInPreview == false then return end
+
+    -- Saját kamera-previewben ne lógjon bele a fizikai telefon. Más kliensek
+    -- továbbra is látják, hogy a karakter ténylegesen a kezében tartja.
+    SetEntityLocallyInvisible(CameraState.phoneProp)
+end
+
+local function getVerticalLimits()
+    local rotCfg = Config.Camera and Config.Camera.Rotation or {}
+    if CameraState.mode == 'selfie' then
+        local selfieCfg = Config.Camera and Config.Camera.Selfie or {}
+        return tonumber(selfieCfg.VerticalMin) or -16.0, tonumber(selfieCfg.VerticalMax) or 18.0
+    end
+
+    return tonumber(rotCfg.VerticalMin) or -85.0, tonumber(rotCfg.VerticalMax) or 85.0
+end
+
 --- Raycast alapú falütközés detektálás a szelfi kamerához
+local function applyHorizontalPhoneTurn(delta, scale)
+    local ped = PlayerPedId()
+    if not DoesEntityExist(ped) then return end
+
+    local rotCfg = Config.Camera and Config.Camera.Rotation or {}
+    local amount = tonumber(delta) or 0.0
+    local multiplier = tonumber(scale) or 1.0
+
+    -- Gyalog nem rántjuk közvetlenül a ped headingjét minden egér eventnél.
+    -- Csak egy célirányt módosítunk, amit a render thread frame-enként simán
+    -- követ. Ettől járás/sprint közben sem törik meg a locomotion animáció.
+    if not IsPedInAnyVehicle(ped, false) then
+        local currentHeading = GetEntityHeading(ped)
+        local targetHeading = CameraState.playerTargetHeading
+        if targetHeading == nil then targetHeading = currentHeading end
+
+        CameraState.playerTargetHeading = (targetHeading - (amount * multiplier)) % 360.0
+        CameraState.lastPlayerTurnAt = GetGameTimer()
+        CameraState.targetYaw = 0.0
+        CameraState.yaw = 0.0
+        return
+    end
+
+    CameraState.playerTargetHeading = nil
+
+    -- Járműben a ped headingjét nem írjuk felül. Itt csak egy természetes,
+    -- limitált oldalnézet engedélyezett, hogy ne lehessen 180 fokkal hátranézni.
+    local vehicleLimit = tonumber(rotCfg.VehicleHorizontalLimit) or 70.0
+    CameraState.targetYaw = math.max(-vehicleLimit, math.min(vehicleLimit,
+        CameraState.targetYaw - (amount * multiplier)))
+end
+
 local function checkCameraCollision(startCoords, targetCoords, ped)
     local ray = StartShapeTestRay(startCoords.x, startCoords.y, startCoords.z, targetCoords.x, targetCoords.y, targetCoords.z, 1 + 16, ped, 0)
     local _, hit, hitCoords = GetShapeTestResult(ray)
@@ -199,16 +290,49 @@ local function updateCameraTransform()
     local ped = PlayerPedId()
     if not DoesEntityExist(ped) then return end
 
-    local pedHeading = GetEntityHeading(ped)
     local frameTime = GetFrameTime()
+    local rotCfg = Config.Camera and Config.Camera.Rotation or {}
+
+    -- Sima játékosfordulás: a vízszintes telefon/kamera input csak egy célheadinget
+    -- állít. A ped ezt frame-enként interpolálva követi. Ha a játékos közben
+    -- normál WASD-del mozog és épp nem forgatja a telefont, átadjuk az irányítást
+    -- a GTA locomotionnak, így nincs "sínre rakott" vagy lefagyasztott érzés.
+    if not IsPedInAnyVehicle(ped, false) then
+        local currentHeading = GetEntityHeading(ped)
+        local moveX = GetControlNormal(0, 30)
+        local moveY = GetControlNormal(0, 31)
+        local isMoving = math.abs(moveX) > 0.05 or math.abs(moveY) > 0.05
+        local recentlyTurnedPhone = (GetGameTimer() - (CameraState.lastPlayerTurnAt or 0)) < 140
+
+        if isMoving and not recentlyTurnedPhone then
+            -- A GTA saját mozgási iránya legyen az új referencia.
+            CameraState.playerTargetHeading = currentHeading
+        elseif CameraState.playerTargetHeading ~= nil then
+            local targetHeading = CameraState.playerTargetHeading
+            local headingDelta = ((targetHeading - currentHeading + 540.0) % 360.0) - 180.0
+            local turnSmooth = tonumber(rotCfg.PlayerTurnSmoothing) or 10.0
+            local turnBlend = math.min(1.0, turnSmooth * frameTime)
+
+            if math.abs(headingDelta) > 0.03 then
+                SetEntityHeading(ped, (currentHeading + headingDelta * turnBlend) % 360.0)
+            end
+        end
+    else
+        CameraState.playerTargetHeading = nil
+    end
+
+    local pedHeading = GetEntityHeading(ped)
 
     -- NPWD-szeru folyamatos kameraerzet: az input egy celiranyt mozgat,
     -- amit frame-enkent simitunk, igy nincs NUI-callback miatti rangatas.
-    local rotCfg = Config.Camera and Config.Camera.Rotation or {}
     local smoothing = rotCfg.Smoothing or 18.0
     local blend = math.min(1.0, smoothing * frameTime)
-    local yawDelta = ((CameraState.targetYaw - CameraState.yaw + 540.0) % 360.0) - 180.0
-    CameraState.yaw = (CameraState.yaw + yawDelta * blend) % 360.0
+    -- A yaw itt marad signed tartományban. Gyalog a vízszintes input a pedet
+    -- forgatja, ezért a kamera yaw-ja 0 körül marad. Járműben csak egy
+    -- korlátozott oldalnézetet engedünk, hogy a kamera ne tudjon a ped mögé
+    -- fordulni és saját magára visszanézni.
+    local yawDelta = CameraState.targetYaw - CameraState.yaw
+    CameraState.yaw = CameraState.yaw + yawDelta * blend
     CameraState.pitch = CameraState.pitch + (CameraState.targetPitch - CameraState.pitch) * blend
 
     if CameraState.mode == 'selfie' then
@@ -281,6 +405,8 @@ function OpenPhoneCamera(mode)
     CameraState.pitch = 0.0
     CameraState.targetYaw = 0.0
     CameraState.targetPitch = 0.0
+    CameraState.playerTargetHeading = GetEntityHeading(PlayerPedId())
+    CameraState.lastPlayerTurnAt = 0
     CameraState.isCapturing = false
     CameraState.readyAt = GetGameTimer() + 300
     CameraState.orientation = 'portrait'
@@ -351,10 +477,9 @@ function OpenPhoneCamera(mode)
                 local sens = rotCfg.FreeLookSensitivity or 1.0
                 local lookX = GetDisabledControlNormal(0, 1)
                 local lookY = GetDisabledControlNormal(0, 2)
-                local vMin = rotCfg.VerticalMin or -85.0
-                local vMax = rotCfg.VerticalMax or 85.0
+                local vMin, vMax = getVerticalLimits()
 
-                CameraState.targetYaw = (CameraState.targetYaw - (lookX * sens * 12.0)) % 360.0
+                applyHorizontalPhoneTurn(lookX, sens * 12.0)
                 CameraState.targetPitch = math.max(vMin, math.min(vMax,
                     CameraState.targetPitch - (lookY * sens * 10.0)))
 
@@ -373,16 +498,15 @@ function OpenPhoneCamera(mode)
             -- animációt; időszakosan visszaállítjuk a kézben tartott telefont.
             local now = GetGameTimer()
             if now >= nextAnimationRefresh then
-                local animCfg = Config.Camera and Config.Camera.Animation or {}
-                local anim = CameraState.mode == 'selfie'
-                    and (animCfg.AnimSelfie or 'cellphone_selfie_read_base')
-                    or (animCfg.AnimNormal or 'cellphone_text_read_base')
-                if not IsEntityPlayingAnim(PlayerPedId(), animCfg.Dict or 'cellphone@', anim, 3) then
+                local ped = PlayerPedId()
+                local dict, anim = getCameraAnimData(ped)
+                if not IsEntityPlayingAnim(ped, dict, anim, 3) then
                     setupCameraAnimAndProp(CameraState.mode == 'selfie')
                 end
                 nextAnimationRefresh = now + 1000
             end
 
+            updateLocalPhonePropVisibility()
             updateCameraTransform()
             Wait(0)
         end
@@ -405,6 +529,8 @@ function SwitchCameraMode(newMode)
     CameraState.pitch = 0.0
     CameraState.targetYaw = 0.0
     CameraState.targetPitch = 0.0
+    CameraState.playerTargetHeading = GetEntityHeading(PlayerPedId())
+    CameraState.lastPlayerTurnAt = 0
 
     setupCameraAnimAndProp(CameraState.mode == 'selfie')
 
@@ -426,11 +552,11 @@ function RotatePhoneCamera(deltaX, deltaY)
     if rotCfg.Enabled == false then return end
 
     local sens = rotCfg.Sensitivity or 1.0
-    local vMin = rotCfg.VerticalMin or -85.0
-    local vMax = rotCfg.VerticalMax or 85.0
+    local vMin, vMax = getVerticalLimits()
 
-    -- Az NPWD GTA mobilkamerajahoz hasonloan a vizszintes forgas korlatlan.
-    CameraState.targetYaw = (CameraState.targetYaw - (deltaX * sens * 0.22)) % 360.0
+    -- Vízszintes húzáskor gyalog maga a karakter fordul a telefonnal együtt.
+    -- Emiatt a rear kamerát sem lehet többé 180°-kal visszafordítani a pedre.
+    applyHorizontalPhoneTurn(deltaX, sens * 0.22)
     CameraState.targetPitch = math.max(vMin, math.min(vMax,
         CameraState.targetPitch - (deltaY * sens * 0.18)))
 end
@@ -467,6 +593,8 @@ function CleanupCamera(reason)
     CameraState.active = false
     CameraState.isCapturing = false
     CameraState.freeLook = false
+    CameraState.playerTargetHeading = nil
+    CameraState.lastPlayerTurnAt = 0
     CameraState.readyAt = 0
     SetNuiFocusKeepInput(false)
 

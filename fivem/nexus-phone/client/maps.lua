@@ -225,6 +225,58 @@ RegisterNUICallback('maps:stopTracking', function(_, cb)
     cb({ ok = true })
 end)
 
+-- ============================================================
+-- GTA road-distance endpoint. FiveM exposes the native GPS travel distance,
+-- but it does not expose the pause-map GPS polyline to NUI.
+-- ============================================================
+RegisterNUICallback('maps:getRoutePath', function(data, cb)
+    local startX = tonumber(data and data.startX)
+    local startY = tonumber(data and data.startY)
+    local endX   = tonumber(data and data.endX)
+    local endY   = tonumber(data and data.endY)
+
+    if not startX or not startY or not endX or not endY then
+        cb({ ok = false, path = {} })
+        return
+    end
+
+    local ped     = PlayerPedId()
+    local pCoords = (ped and ped ~= 0) and GetEntityCoords(ped) or vector3(startX, startY, 0.0)
+    local baseZ   = pCoords.z
+
+    -- Calculate actual road distance from GTA
+    local roadDist = CalculateTravelDistanceBetweenPoints(
+        startX, startY, baseZ,
+        endX,   endY,   baseZ
+    )
+    local straightDist = math.sqrt((endX - startX)^2 + (endY - startY)^2)
+    if not roadDist or roadDist <= 0 or roadDist > 200000 then
+        roadDist = straightDist
+    end
+
+    -- Never fabricate a line from snapped samples: it can cross water or use
+    -- impossible turns. A future exported GTA road graph may return `path`.
+    cb({ ok = true, roadDistance = roadDist, visualAvailable = false, reason = 'road_graph_not_installed' })
+end)
+
+RegisterNUICallback('maps:calculateRouteDistance', function(data, cb)
+    local x   = tonumber(data and data.x)
+    local y   = tonumber(data and data.y)
+    local ped = PlayerPedId()
+    if not ped or ped == 0 or not x or not y then
+        cb({ ok = false, distance = 0 })
+        return
+    end
+
+    local pCoords  = GetEntityCoords(ped)
+    local distance = CalculateTravelDistanceBetweenPoints(pCoords.x, pCoords.y, pCoords.z, x, y, pCoords.z)
+    if not distance or distance <= 0 or distance > 200000 then
+        distance = #(vector2(pCoords.x, pCoords.y) - vector2(x, y))
+    end
+
+    cb({ ok = true, distance = distance })
+end)
+
 RegisterNUICallback('maps:setWaypoint', function(data, cb)
     local x = tonumber(data and data.x)
     local y = tonumber(data and data.y)
@@ -234,7 +286,18 @@ RegisterNUICallback('maps:setWaypoint', function(data, cb)
     end
 
     SetNewWaypoint(x + 0.0, y + 0.0)
-    cb({ ok = true })
+
+    local ped = PlayerPedId()
+    local distance = 0
+    if ped and ped ~= 0 then
+        local pCoords = GetEntityCoords(ped)
+        distance = CalculateTravelDistanceBetweenPoints(pCoords.x, pCoords.y, pCoords.z, x, y, pCoords.z)
+        if not distance or distance <= 0 or distance > 100000 then
+            distance = #(vector2(pCoords.x, pCoords.y) - vector2(x, y))
+        end
+    end
+
+    cb({ ok = true, distance = distance })
 end)
 
 RegisterNUICallback('maps:clearWaypoint', function(_, cb)

@@ -1945,6 +1945,20 @@ RegisterNetEvent('nexus-phone:calls:speaker', function(request)
     end
 end)
 
+RegisterNetEvent('nexus-phone:calls:webrtcSignal', function(request)
+    request = type(request) == 'table' and request or {}
+    local src = source
+    local call = activeCalls[src]
+    if not call or call.status ~= 'active' or tostring(request.callId or '') ~= tostring(call.id) then return end
+    local active = activeDevices[src]
+    if not active or tostring(request.deviceId or '') ~= tostring(active.deviceId) or tostring(request.phoneId or '') ~= tostring(active.phoneId) then return end
+    local peer = call.caller == src and call.callee or call.caller
+    local peerPhone = call.caller == src and call.calleePhone or call.callerPhone
+    if GetPlayerName(peer) then
+        TriggerClientEvent('nexus-phone:callWebRTCSignal', peer, addCallIdentity({ callId = call.id, signal = request.signal }, peerPhone))
+    end
+end)
+
 RegisterNetEvent('nexus-phone:nuiAction', function(action, data)
     local src, active = source, activeDevices[source]
     if not active or type(action) ~= 'string' or type(data) ~= 'table' then return end

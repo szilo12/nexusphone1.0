@@ -1,19 +1,28 @@
 import { useEffect, useState } from "react";
-import { Phone, PhoneOff, Mic, Volume2, User, MessageSquare } from "lucide-react";
+import { Phone, PhoneOff, Mic, Volume2, User, MessageSquare, Video } from "lucide-react";
 import { usePhone } from "@/phone/store";
 import { StatusBar } from "./StatusBar";
 import { fetchNui, isFiveMEnv } from "@/lib/nui";
+import { VideoCallPanel } from "./VideoCallPanel";
 
 export function CallOverlay() {
   const { t, callState, answerCall, endCall, startConversation } = usePhone();
   const [quickReplyOpen, setQuickReplyOpen] = useState(false);
   const [speaker, setSpeaker] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [videoOpen, setVideoOpen] = useState(false);
 
   useEffect(() => {
     setSpeaker(false);
     setMuted(false);
+    setVideoOpen(false);
   }, [callState?.callId]);
+
+  useEffect(() => {
+    if (!callState?.answered) {
+      setVideoOpen(false);
+    }
+  }, [callState?.answered]);
 
   if (!callState) return null;
 
@@ -69,12 +78,19 @@ export function CallOverlay() {
     return t("calling") || "Tárcsázás…";
   })();
 
+  if (videoOpen && callState.answered) {
+    return (
+      <div className="absolute inset-0 z-[80] flex flex-col bg-slate-950 text-white select-none">
+        <VideoCallPanel callId={callState.callId} initiator={!callState.incoming} name={callState.name} onEnd={endCall} />
+      </div>
+    );
+  }
+
   return (
     <div className="absolute inset-0 z-[80] flex flex-col bg-slate-950 text-white select-none">
       <StatusBar className="text-white" />
 
       <div className="mt-12 flex flex-col items-center px-6 text-center">
-        {/* Pulsing Avatar */}
         <div className="relative mb-6">
           {callState.incoming && !callState.answered && (
             <div className="absolute -inset-4 rounded-full bg-app-blue/30 animate-ping" />
@@ -86,15 +102,12 @@ export function CallOverlay() {
 
         <p className="text-[26px] font-bold tracking-tight">{callState.name}</p>
         <p className="mt-1 text-[14px] text-white/70 font-mono">{callState.number}</p>
-        <p className="mt-2 text-[13px] font-medium text-app-sky">
-          {statusText}
-        </p>
+        <p className="mt-2 text-[13px] font-medium text-app-sky">{statusText}</p>
       </div>
 
-      {/* Quick Reply Modal */}
       {quickReplyOpen && (
-        <div className="mt-auto px-6 mb-6">
-          <div className="rounded-3xl bg-slate-900 border border-white/10 p-4 shadow-2xl backdrop-blur-xl">
+        <div className="mt-auto mb-6 px-6">
+          <div className="rounded-3xl border border-white/10 bg-slate-900 p-4 shadow-2xl backdrop-blur-xl">
             <p className="mb-3 text-[12px] font-bold uppercase tracking-wider text-white/70">
               {t("quickSmsReply") || "Quick SMS Reply"}
             </p>
@@ -104,7 +117,7 @@ export function CallOverlay() {
                   key={reply}
                   type="button"
                   onClick={() => handleQuickReply(reply)}
-                  className="w-full rounded-xl bg-white/10 p-2.5 text-left text-[13px] font-medium hover:bg-white/20 active:scale-98 transition-all"
+                  className="w-full rounded-xl bg-white/10 p-2.5 text-left text-[13px] font-medium transition-all hover:bg-white/20 active:scale-98"
                 >
                   {reply}
                 </button>
@@ -113,7 +126,7 @@ export function CallOverlay() {
             <button
               type="button"
               onClick={() => setQuickReplyOpen(false)}
-              className="mt-3 w-full text-center text-[12px] font-bold text-app-red py-1"
+              className="mt-3 w-full py-1 text-center text-[12px] font-bold text-app-red"
             >
               {t("cancel") || "Cancel"}
             </button>
@@ -123,7 +136,7 @@ export function CallOverlay() {
 
       <div className="mt-auto px-8 pb-10">
         {callState.answered && (
-          <div className="mx-auto mb-8 grid w-52 grid-cols-2 gap-5 rounded-3xl bg-white/10 p-5 backdrop-blur-md">
+          <div className="mx-auto mb-8 grid w-64 grid-cols-3 gap-4 rounded-3xl bg-white/10 p-5 backdrop-blur-md">
             {actions.map((a) => {
               const Icon = a.icon;
               return (
@@ -131,7 +144,7 @@ export function CallOverlay() {
                   key={a.label}
                   type="button"
                   onClick={a.onClick}
-                  className="flex flex-col items-center gap-1.5 active:scale-90 transition-all"
+                  className="flex flex-col items-center gap-1.5 transition-all active:scale-90"
                 >
                   <span className={`flex h-12 w-12 items-center justify-center rounded-full ${a.active ? "bg-white text-slate-950" : "bg-white/15"}`}>
                     <Icon className="h-5 w-5" />
@@ -140,6 +153,16 @@ export function CallOverlay() {
                 </button>
               );
             })}
+            <button
+              type="button"
+              onClick={() => setVideoOpen(true)}
+              className="flex flex-col items-center gap-1.5 transition-all active:scale-90"
+            >
+              <span className="flex h-12 w-12 items-center justify-center rounded-full bg-white/15">
+                <Video className="h-5 w-5" />
+              </span>
+              <span className="text-[10px] text-white/80">Videó</span>
+            </button>
           </div>
         )}
 
@@ -147,36 +170,33 @@ export function CallOverlay() {
           <div className="flex items-center justify-center gap-8">
             {callState.incoming && !callState.answered && callState.status !== "ending" && callState.status !== "failed" && (
               <>
-                {/* Accept */}
                 <button
                   type="button"
                   aria-label={t("answer")}
                   onClick={answerCall}
                   disabled={callState.status === "connecting"}
-                  className="flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500 text-white shadow-lg shadow-emerald-500/40 active:scale-90 transition-all"
+                  className="flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500 text-white shadow-lg shadow-emerald-500/40 transition-all active:scale-90"
                 >
                   <Phone className="h-7 w-7" />
                 </button>
 
-                {/* Quick Reply button */}
                 <button
                   type="button"
                   onClick={() => setQuickReplyOpen(true)}
-                  className="flex h-12 w-12 items-center justify-center rounded-full bg-white/15 text-white active:scale-90 transition-all"
+                  className="flex h-12 w-12 items-center justify-center rounded-full bg-white/15 text-white transition-all active:scale-90"
                 >
                   <MessageSquare className="h-5 w-5" />
                 </button>
               </>
             )}
 
-            {/* Decline / End call */}
             {callState.status !== "failed" && (
               <button
                 type="button"
                 aria-label={t("endCall")}
                 onClick={endCall}
                 disabled={callState.status === "ending"}
-                className="flex h-16 w-16 items-center justify-center rounded-full bg-red-600 text-white shadow-lg shadow-red-600/40 active:scale-90 transition-all disabled:opacity-50"
+                className="flex h-16 w-16 items-center justify-center rounded-full bg-red-600 text-white shadow-lg shadow-red-600/40 transition-all active:scale-90 disabled:opacity-50"
               >
                 <PhoneOff className="h-7 w-7" />
               </button>

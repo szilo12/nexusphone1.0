@@ -7,7 +7,7 @@ Config.Camera = {
     DefaultMode = 'rear',
 
     -- Mozgás engedélyezése kamera használata közben (lassú séta / forgás)
-    AllowMovement = false,
+    AllowMovement = true,
 
     -- Használható-e járműben ülve
     AllowInVehicle = true,
@@ -34,9 +34,11 @@ Config.Camera = {
         Fov = 55.0,
         MinFov = 25.0,
         MaxFov = 75.0,
-        Offset = vector3(0.0, 0.75, 0.60), -- Karakter előtt szemmagasságban
+        Offset = vector3(0.0, 0.82, 0.72), -- Arc/szemmagasság, ne a mellkast célozza
         Distance = 1.1,
-        Height = 0.58,
+        Height = 0.72,
+        VerticalMin = -16.0,
+        VerticalMax = 18.0,
         CollisionCheck = true, -- Falba lógás elleni védelem raycasttal
         MirrorPreview = true
     },
@@ -54,11 +56,15 @@ Config.Camera = {
         }
     },
 
-    -- NPWD-szerű kameraforgatás: vízszintesen korlátlan, függőlegesen clampelt
+    -- Telefonkamerás forgatás:
+    -- gyalog a vízszintes input a karaktert fordítja a telefonnal együtt;
+    -- járműben a kamera oldalnézete limitált, hogy ne tudjon a ped mögé fordulni.
     Rotation = {
         Enabled = true,
         Sensitivity = 1.0,
         FreeLookSensitivity = 1.0,
+        VehicleHorizontalLimit = 70.0,
+        PlayerTurnSmoothing = 10.0, -- kisebb = lágyabb, nagyobb = gyorsabb követés
         VerticalMin = -85.0,
         VerticalMax = 85.0,
         Smoothing = 18.0
@@ -80,11 +86,21 @@ Config.Camera = {
     Animation = {
         Dict = 'cellphone@',
         AnimNormal = 'cellphone_text_read_base',
-        AnimSelfie = 'cellphone_selfie_read_base',
-        PropModel = 'prop_npc_phone_02',
+
+        -- Kamera közben felemelt, kétkezes telefonos tartás.
+        -- Ez a GTA natív "mobile film" animáció, LB-szerű kameratartással.
+        CameraMaleDict = 'amb@world_human_mobile_film_shocking@male@base',
+        CameraFemaleDict = 'amb@world_human_mobile_film_shocking@female@base',
+        AnimCamera = 'base',
+        AnimFlag = 49,
+        BlendInSpeed = 4.0,
+        BlendOutSpeed = 4.0,
+
+        PropModel = 'prop_phone_cs_frank',
         Bone = 28422, -- jobb kéz
         Offset = vector3(0.0, -0.005, 0.0),
-        Rotation = vector3(0.0, 0.0, 180.0),
-        RotationLandscape = vector3(0.0, 0.0, 90.0)
+        Rotation = vector3(0.0, 0.0, 0.0),
+        RotationLandscape = vector3(0.0, 0.0, 90.0),
+        HideLocalPropInPreview = true
     }
 }
