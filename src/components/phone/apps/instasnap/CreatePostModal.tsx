@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import {
   ArrowLeft,
   AtSign,
+  Camera,
   Check,
   Images,
   Link2,
@@ -17,6 +18,7 @@ import { useInstaSnapStore, type StoryFilter } from "@/phone/stores/instasnapSto
 import { useGalleryStore } from "@/phone/stores/galleryStore";
 import { isFiveMEnv } from "@/lib/nui";
 import { ModernSwitch } from "./ModernSwitch";
+import { InstaSnapCameraCapture } from "./InstaSnapCameraCapture";
 
 const DEMO_PHOTOS = [
   "https://images.unsplash.com/photo-1503376780353-7e6692767b70?w=800&auto=format&fit=crop&q=80",
@@ -53,6 +55,7 @@ export function CreatePostModal({ onClose, initialMediaUrl }: { onClose: () => v
   const { photos } = useGalleryStore();
   const [mode, setMode] = useState<"post" | "reel" | "story">("post");
   const [galleryOpen, setGalleryOpen] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [selectedImages, setSelectedImages] = useState<string[]>(initialMediaUrl ? [initialMediaUrl] : []);
   const [urlInput, setUrlInput] = useState("");
   const [selectedFilter, setSelectedFilter] = useState<StoryFilter>("normal");
@@ -159,17 +162,24 @@ export function CreatePostModal({ onClose, initialMediaUrl }: { onClose: () => v
           </div>
         )}
         {!previewUrl ? (
-          <button type="button" onClick={() => setGalleryOpen(true)} className="group flex h-48 w-full flex-col items-center justify-center rounded-[24px] border border-dashed border-pink-400/35 bg-gradient-to-br from-pink-500/10 via-purple-500/5 to-slate-900 transition hover:border-pink-400/70">
-            <span className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-pink-500 to-purple-600 shadow-[0_0_24px_rgba(236,72,153,.35)]"><Plus className="h-7 w-7" /></span>
-            <span className="text-sm font-black">Fájlok hozzáadása</span>
-            <span className="mt-1 text-[10px] text-white/45">Válassz képet a telefon galériájából</span>
-          </button>
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" onClick={() => setCameraOpen(true)} className="group flex h-48 flex-col items-center justify-center rounded-[24px] border border-pink-400/35 bg-gradient-to-br from-pink-500/15 via-purple-500/10 to-slate-900 transition hover:border-pink-400/75">
+              <span className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-pink-500 to-purple-600 shadow-[0_0_24px_rgba(236,72,153,.35)]"><Camera className="h-7 w-7" /></span>
+              <span className="text-sm font-black">Kamera</span>
+              <span className="mt-1 px-2 text-center text-[9px] text-white/45">Élő InstaSnap effektekkel</span>
+            </button>
+            <button type="button" onClick={() => setGalleryOpen(true)} className="group flex h-48 flex-col items-center justify-center rounded-[24px] border border-dashed border-white/15 bg-white/[.035] transition hover:border-pink-400/55">
+              <span className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-white/10"><Images className="h-7 w-7" /></span>
+              <span className="text-sm font-black">Galéria</span>
+              <span className="mt-1 px-2 text-center text-[9px] text-white/45">Meglévő képek kiválasztása</span>
+            </button>
+          </div>
         ) : (
           <section className="overflow-hidden rounded-[24px] border border-white/10 bg-slate-900">
             <div className="relative h-52">
               <img src={previewUrl} alt="Előnézet" className={`h-full w-full object-cover ${filterClass}`} />
               <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/80 to-transparent p-3 pt-10">
-                <button type="button" onClick={() => setGalleryOpen(true)} className="rounded-full bg-white/15 px-3 py-1 text-[10px] font-bold backdrop-blur-md">Kiválasztás módosítása</button>
+                <div className="flex gap-1.5"><button type="button" onClick={() => setCameraOpen(true)} className="rounded-full bg-gradient-to-r from-pink-500/80 to-purple-600/80 px-3 py-1 text-[10px] font-bold backdrop-blur-md">Új fotó</button><button type="button" onClick={() => setGalleryOpen(true)} className="rounded-full bg-white/15 px-3 py-1 text-[10px] font-bold backdrop-blur-md">Galéria</button></div>
                 <button type="button" onClick={() => setSelectedImages([])} className="rounded-full bg-red-500/80 p-1.5"><Trash2 className="h-3.5 w-3.5" /></button>
               </div>
               {selectedImages.length > 1 && <span className="absolute right-3 top-3 rounded-full bg-black/65 px-2 py-1 text-[10px] font-bold">{selectedImages.length} fájl</span>}
@@ -220,6 +230,17 @@ export function CreatePostModal({ onClose, initialMediaUrl }: { onClose: () => v
           </section>
         )}
       </main>
+
+      {cameraOpen && (
+        <InstaSnapCameraCapture
+          onClose={() => setCameraOpen(false)}
+          onCapture={(url) => {
+            setSelectedImages((previous) => mode === "post" ? [url, ...previous.filter((item) => item !== url)].slice(0, 5) : [url]);
+            setSelectedFilter("normal");
+            setCameraOpen(false);
+          }}
+        />
+      )}
 
       <AnimatePresence>
         {galleryOpen && (

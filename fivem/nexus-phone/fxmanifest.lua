@@ -18,6 +18,7 @@ shared_scripts {
     'config/camera.lua',
     'config/media.lua',
     'config/maps.lua',
+    'config/match.lua',
     'config.lua',
     'bridge/framework.lua'
 }
@@ -31,7 +32,9 @@ client_scripts {
     'client/instasnap.lua',
     'client/banking.lua',
     'client/garage.lua',
-    'client/maps.lua'
+    'client/maps.lua',
+    'client/match.lua',
+    'client/productivity.lua'
 }
 
 server_scripts {
@@ -48,7 +51,9 @@ server_scripts {
     'server.lua',
     'server/instasnap.lua',
     'server/banking.lua',
-    'server/garage.lua'
+    'server/garage.lua',
+    'server/match.lua',
+    'server/productivity.lua'
 }
 
 files {

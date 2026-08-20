@@ -439,5 +439,6 @@
   "writeSms": "Write SMS",
   "wrongPinAttempts": "Wrong PIN code! Remaining attempts: {count}",
   "yesterday": "Yesterday",
-  "yourNumber": "Your phone number"
+  "yourNumber": "Your phone number",
+  "calculator": "Calculator"
 }

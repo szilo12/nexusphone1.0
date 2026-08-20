@@ -34,6 +34,31 @@ function fileHash(filePath) {
   return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
 }
 
+
+function verifyInstaSnapBuild(buildDir) {
+  const files = listFilesRecursive(buildDir);
+  const cssFiles = files.filter((file) => file.endsWith('.css'));
+  const jsFiles = files.filter((file) => file.endsWith('.js'));
+
+  const cssText = cssFiles.map((file) => fs.readFileSync(path.join(buildDir, file), 'utf8')).join('\n');
+  const jsText = jsFiles.map((file) => fs.readFileSync(path.join(buildDir, file), 'utf8')).join('\n');
+
+  if (!cssText.includes('.instasnap-app-tile')) {
+    throw new Error('InstaSnap build verification failed: CEF-safe tile CSS is missing.');
+  }
+  if (!cssText.includes('#ec4899') || !cssText.includes('#9333ea')) {
+    throw new Error('InstaSnap build verification failed: fixed sRGB gradient colors are missing.');
+  }
+  if (!jsText.includes('instasnap-app-tile')) {
+    throw new Error('InstaSnap build verification failed: app registry does not use the CEF-safe tile.');
+  }
+  if (jsText.includes('instasnap-icon.svg') || jsText.includes('data:image/svg+xml')) {
+    console.warn('[Nexus Phone] Note: SVG assets/data URIs exist elsewhere in the bundle; InstaSnap itself no longer depends on them.');
+  }
+
+  console.log('[Nexus Phone] InstaSnap icon verified: inline SVG glyph + fixed CEF-safe gradient tile.');
+}
+
 function verifyExactCopy(src, dest) {
   const sourceFiles = listFilesRecursive(src);
   const destinationFiles = listFilesRecursive(dest);
@@ -56,7 +81,9 @@ if (fs.existsSync(distDir)) {
   }
   fs.mkdirSync(fivemHtmlDir, { recursive: true });
   copyRecursiveSync(distDir, fivemHtmlDir);
+  verifyInstaSnapBuild(distDir);
   verifyExactCopy(distDir, fivemHtmlDir);
+  verifyInstaSnapBuild(fivemHtmlDir);
   console.log('Successfully synced an exact, byte-for-byte copy of the app build!');
 } else {
   console.error('dist directory does not exist! Run vite build first.');

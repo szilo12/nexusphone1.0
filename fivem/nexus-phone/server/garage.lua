@@ -28,6 +28,28 @@ local function normalizePlate(value)
     return trim(value):upper()
 end
 
+local function vehicleImageUrl(vehicle)
+    local raw = type(vehicle.raw) == 'table' and vehicle.raw or {}
+    local props = type(vehicle.props) == 'table' and vehicle.props or {}
+    local explicit = trim(vehicle.imageUrl or raw.image_url or raw.imageUrl or raw.image or raw.photo or props.imageUrl or props.image)
+    if explicit ~= '' and (explicit:sub(1, 8) == 'https://' or explicit:sub(1, 7) == 'http://') then
+        return explicit
+    end
+
+    local imageCfg = type(cfg().VehicleImages) == 'table' and cfg().VehicleImages or {}
+    if imageCfg.Enabled == false then return nil end
+    local model = trim(vehicle.modelName or raw.vehicle or raw.model):lower():gsub('[^%w_%-]', '')
+    if model == '' or model:match('^%d+$') then return nil end
+
+    local override = type(imageCfg.Overrides) == 'table' and imageCfg.Overrides[model] or nil
+    override = trim(override)
+    if override ~= '' then return override end
+
+    local base = trim(imageCfg.BaseUrl)
+    if base == '' then return nil end
+    return base:gsub('{model}', model)
+end
+
 local function safeDecode(value, fallback)
     if type(value) == 'table' then return value end
     if type(value) ~= 'string' or value == '' then return fallback end
@@ -620,6 +642,7 @@ local function serializeVehicle(vehicle, garages, liveByPlate)
         name = displayName,
         brand = brand,
         category = category,
+        imageUrl = vehicleImageUrl(vehicle),
         plate = plate,
         garageId = garage.id,
         garage = garage.label,
@@ -629,6 +652,8 @@ local function serializeVehicle(vehicle, garages, liveByPlate)
         fuel = fuelPercent(props.fuelLevel or vehicle.fuel or (vehicle.raw and vehicle.raw.fuel)),
         engine = healthPercent(props.engineHealth or vehicle.engine or (vehicle.raw and vehicle.raw.engine)),
         body = healthPercent(props.bodyHealth or vehicle.body or (vehicle.raw and vehicle.raw.body)),
+        mileage = tonumber(vehicle.mileage or props.mileage or props.drivingDistance or (vehicle.raw and (vehicle.raw.mileage or vehicle.raw.drivingdistance or vehicle.raw.driving_distance or vehicle.raw.distance))),
+        mileageUnit = trim(vehicle.mileageUnit or (vehicle.raw and (vehicle.raw.mileage_unit or vehicle.raw.distance_unit))) ~= '' and tostring(vehicle.mileageUnit or vehicle.raw.mileage_unit or vehicle.raw.distance_unit) or 'km',
         depotPrice = tonumber(vehicle.depotPrice or (vehicle.raw and (vehicle.raw.depotprice or vehicle.raw.depot_price))) or 0,
         impoundReason = trim(vehicle.impoundReason or (vehicle.raw and (vehicle.raw.reason or vehicle.raw.impound_reason))) ~= '' and tostring(vehicle.impoundReason or vehicle.raw.reason or vehicle.raw.impound_reason) or nil,
         impoundUntil = vehicle.impoundTime or (vehicle.raw and (vehicle.raw.impoundTime or vehicle.raw.impound_time)) or nil,
@@ -683,6 +708,7 @@ local function buildVehiclePayload(src)
                 vehicleId = tonumber(vehicle.id) or 0,
                 model = tostring(vehicle.modelName or raw.vehicle or ''),
                 name = tostring(vehicle.vehicleName or vehicle.modelName or raw.vehicle or 'Jármű'),
+                imageUrl = vehicleImageUrl(vehicle),
                 plate = plate,
                 garageId = tostring(vehicle.garage or raw.garage or ''),
                 garage = tostring(vehicle.garage or raw.garage or 'Ismeretlen garázs'),

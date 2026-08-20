@@ -173,6 +173,97 @@ function Bridge.GetPlayerIdentity(src)
     return citizenId, playerName
 end
 
+local function matchGender(value)
+    if value == nil then return nil end
+    if value == 0 or value == '0' or tostring(value):lower() == 'male' or tostring(value):lower() == 'm' then
+        return 'male'
+    end
+    if value == 1 or value == '1' or tostring(value):lower() == 'female' or tostring(value):lower() == 'f' then
+        return 'female'
+    end
+    local normalized = tostring(value):lower()
+    if normalized == 'other' or normalized == 'nonbinary' or normalized == 'non-binary' then
+        return 'other'
+    end
+    return nil
+end
+
+local function ageFromBirthDate(value)
+    if type(value) ~= 'string' or value == '' then return nil end
+    local year, month, day = value:match('^(%d%d%d%d)[%-%./](%d%d?)[%-%./](%d%d?)$')
+    if not year then
+        month, day, year = value:match('^(%d%d?)[%-%./](%d%d?)[%-%./](%d%d%d%d)$')
+    end
+    year, month, day = tonumber(year), tonumber(month), tonumber(day)
+    if not year or year < 1900 then return nil end
+    month, day = month or 1, day or 1
+    local now = os.date('*t')
+    local age = now.year - year
+    if now.month < month or (now.month == month and now.day < day) then age = age - 1 end
+    if age < 0 or age > 120 then return nil end
+    return age
+end
+
+--- Match app alapadatok a tényleges karakterből. Ezek csak az első profilkitöltést
+--- segítik; a játékos később a Match appban külön megjelenített nevet/biót állíthat.
+function Bridge.GetMatchProfileDefaults(src)
+    local identifier, fallbackName = playerIdentity(src)
+    local result = {
+        identifier = identifier,
+        displayName = fallbackName or GetPlayerName(src) or 'Nexus felhasználó',
+        age = nil,
+        gender = nil,
+        birthDate = nil,
+        jobName = 'unemployed',
+        jobLabel = 'Munkanélküli',
+    }
+
+    if Bridge.FrameworkName == 'qbox' then
+        local player = getQboxPlayer(src)
+        local data = player and player.PlayerData or {}
+        local charinfo = data.charinfo or {}
+        local first = tostring(charinfo.firstname or '')
+        local last = tostring(charinfo.lastname or '')
+        local full = (first .. ' ' .. last):gsub('^%s+', ''):gsub('%s+$', '')
+        if full ~= '' then result.displayName = full end
+        result.birthDate = charinfo.birthdate or charinfo.dateofbirth
+        result.age = ageFromBirthDate(result.birthDate)
+        result.gender = matchGender(charinfo.gender or charinfo.sex)
+        local job = data.job or {}
+        result.jobName = job.name or result.jobName
+        result.jobLabel = job.label or job.name or result.jobLabel
+    elseif Bridge.FrameworkName == 'qbcore' then
+        local player = getQBCorePlayer(src)
+        local data = player and player.PlayerData or {}
+        local charinfo = data.charinfo or {}
+        local first = tostring(charinfo.firstname or '')
+        local last = tostring(charinfo.lastname or '')
+        local full = (first .. ' ' .. last):gsub('^%s+', ''):gsub('%s+$', '')
+        if full ~= '' then result.displayName = full end
+        result.birthDate = charinfo.birthdate or charinfo.dateofbirth
+        result.age = ageFromBirthDate(result.birthDate)
+        result.gender = matchGender(charinfo.gender or charinfo.sex)
+        local job = data.job or {}
+        result.jobName = job.name or result.jobName
+        result.jobLabel = job.label or job.name or result.jobLabel
+    elseif Bridge.FrameworkName == 'esx' then
+        local xPlayer = getESXPlayer(src)
+        if xPlayer then
+            if xPlayer.getName then result.displayName = xPlayer.getName() or result.displayName end
+            local job = xPlayer.job or {}
+            result.jobName = job.name or result.jobName
+            result.jobLabel = job.label or job.name or result.jobLabel
+            if xPlayer.get then
+                result.birthDate = xPlayer.get('dateofbirth') or xPlayer.get('birthdate')
+                result.age = ageFromBirthDate(result.birthDate)
+                result.gender = matchGender(xPlayer.get('sex') or xPlayer.get('gender'))
+            end
+        end
+    end
+
+    return result
+end
+
 function Bridge.GetPlayerBankProfile(src)
     local citizenId, playerName, player = playerIdentity(src)
     local data = player and player.PlayerData or {}

@@ -16,6 +16,15 @@ import { useNuiEvent } from "@/hooks/useNuiEvent";
 import { StatusBar } from "../StatusBar";
 import { GalleryApp } from "./GalleryApp";
 import { FiveMGameView } from "./FiveMGameView";
+import { PhotoEditor } from "../PhotoEditor";
+import { LivePhotoEffects } from "../LivePhotoEffects";
+import {
+  DEFAULT_PHOTO_EDIT,
+  buildPhotoCssFilter,
+  previewOverlayStyle,
+  renderEditedPhoto,
+  type PhotoEditSettings,
+} from "@/phone/media/photoEffects";
 
 type UploadResponsePayload = {
   id?: string;
@@ -41,6 +50,12 @@ export function CameraApp({ onBack }: { onBack: () => void }) {
   const [showGalleryView, setShowGalleryView] = useState(false);
   const [gridOverlay, setGridOverlay] = useState(true);
   const [orientation, setOrientation] = useState<"portrait" | "landscape">("portrait");
+  const [editorSource, setEditorSource] = useState<string | null>(null);
+  const [editorSaving, setEditorSaving] = useState(false);
+  const [editorInitialSettings, setEditorInitialSettings] = useState<PhotoEditSettings>({ ...DEFAULT_PHOTO_EDIT });
+  const [liveSettings, setLiveSettings] = useState<PhotoEditSettings>({ ...DEFAULT_PHOTO_EDIT });
+  const [liveEffectsOpen, setLiveEffectsOpen] = useState(false);
+  const [liveEffectTool, setLiveEffectTool] = useState<"filters" | "adjust">("filters");
 
   const isFiveM = isFiveMEnv();
   const isLandscape = orientation === "landscape";
@@ -48,6 +63,7 @@ export function CameraApp({ onBack }: { onBack: () => void }) {
   const lastMousePosRef = useRef({ x: 0, y: 0 });
   const gameViewCanvasRef = useRef<HTMLCanvasElement>(null);
   const canvasUploadInFlightRef = useRef(false);
+  const pendingEditedCaptureRef = useRef<{ source: string; settings: PhotoEditSettings } | null>(null);
   const captureContextRef = useRef<{ orientation: "portrait" | "landscape"; mode: "rear" | "selfie" }>({
     orientation: "portrait",
     mode: "rear",
@@ -56,7 +72,10 @@ export function CameraApp({ onBack }: { onBack: () => void }) {
   // 0. Fotó mentés és kamera események figyelése a Lua felől
   useNuiEvent<{ success: boolean; photo?: any; error?: string }>("camera:photoSaved", (res) => {
     setIsCapturing(false);
+    setEditorSaving(false);
     if (res && res.success) {
+      pendingEditedCaptureRef.current = null;
+      setEditorSource(null);
       setShowSavedFeedback(true);
       setTimeout(() => setShowSavedFeedback(false), 2000);
       // A GalleryProvider ugyanebből az eseményből egyszer, ID alapján
@@ -65,7 +84,7 @@ export function CameraApp({ onBack }: { onBack: () => void }) {
       notify({
         appId: "camera",
         title: t("camera") || "Kamera",
-        body: "Nem sikerült elmenteni a fotót.",
+        body: "Nem sikerült elmenteni a fotót. A szerkesztés megmaradt, újra próbálhatod.",
         tile: "bg-rose-600",
       });
     }
@@ -76,9 +95,9 @@ export function CameraApp({ onBack }: { onBack: () => void }) {
 
     const requestId = payload?.requestId;
     const uploadUrl = payload?.uploadUrl;
-    const canvas = gameViewCanvasRef.current;
+    const edited = pendingEditedCaptureRef.current;
 
-    if (!requestId || !uploadUrl || !canvas || canvas.width < 2 || canvas.height < 2) {
+    if (!requestId || !uploadUrl || !edited?.source) {
       await fetchNui("camera:canvasUploadFailed", {
         requestId,
         error: "camera_frame_unavailable",
@@ -89,16 +108,10 @@ export function CameraApp({ onBack }: { onBack: () => void }) {
     canvasUploadInFlightRef.current = true;
 
     try {
-      // Várunk két render frame-et, hogy mindig a legfrissebb GTA-kép kerüljön a fotóba.
-      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-
-      const blob = await new Promise<Blob>((resolve, reject) => {
-        canvas.toBlob(
-          (result) => (result ? resolve(result) : reject(new Error("canvas_to_blob_failed"))),
-          "image/jpeg",
-          0.94,
-        );
-      });
+      // A fotó már az exponálás pillanatában lefagyasztásra került. Itt
+      // ténylegesen ráégetjük a kiválasztott filtereket és beállításokat.
+      const processed = await renderEditedPhoto(edited.source, edited.settings, 0.94);
+      const blob = processed.blob;
 
       const formData = new FormData();
       formData.append("file", blob, `nexus-photo-${Date.now()}.jpg`);
@@ -108,11 +121,10 @@ export function CameraApp({ onBack }: { onBack: () => void }) {
           source: "nexus-phone",
           orientation: captureContextRef.current.orientation,
           cameraMode: captureContextRef.current.mode,
+          editor: edited.settings,
         }),
       );
 
-      // Fontos: Content-Type header nincs kézzel beállítva, a browser adja hozzá
-      // a multipart boundary-t a FormData feltöltéshez.
       const response = await fetch(uploadUrl, {
         method: "POST",
         body: formData,
@@ -140,16 +152,17 @@ export function CameraApp({ onBack }: { onBack: () => void }) {
         fileId,
         mimeType: blob.type || "image/jpeg",
         size: blob.size,
-        width: canvas.width,
-        height: canvas.height,
+        width: processed.width,
+        height: processed.height,
         orientation: captureContextRef.current.orientation,
+        editor: edited.settings,
       });
 
       if (!confirmResult?.ok) {
         throw new Error("canvas_upload_confirm_failed");
       }
     } catch (error) {
-      console.error("[Nexus Camera] Canvas photo upload failed:", error);
+      console.error("[Nexus Camera] Edited canvas upload failed:", error);
       await fetchNui("camera:canvasUploadFailed", {
         requestId,
         error: "upload_failed",
@@ -289,56 +302,91 @@ export function CameraApp({ onBack }: { onBack: () => void }) {
     }
   };
 
-  // 6. Fotó készítése (Shutter Action)
+  // 6. Fotó készítése: az exponálás pillanatát lefagyasztjuk, majd
+  // szerkesztő nyílik. A szerveres upload csak a Mentés gomb után indul.
   const handleTakePhoto = async () => {
-    if (isCapturing) return;
+    if (isCapturing || editorSaving || editorSource) return;
 
     captureContextRef.current = { orientation, mode };
-
-    // Shutter flash effekt
     setFlash(true);
     setTimeout(() => setFlash(false), 160);
 
-    setIsCapturing(true);
-
     if (isFiveM) {
-      // A végleges siker/hiba forrása kizárólag a camera:photoSaved NUI event.
-      // Így nem kapunk dupla vagy idő előtti "nem sikerült" üzenetet az első fotónál.
-      const res = await fetchNui<{ success: boolean; error?: string }>("camera:takePhoto");
-
-      // A normál siker- és hibaválaszt a useNuiEvent("camera:photoSaved") kezeli.
-      // Csak akkor oldjuk fel itt a state-et, ha maga a NUI transport nem adott választ.
-      if (!res) {
-        setIsCapturing(false);
+      const canvas = gameViewCanvasRef.current;
+      if (!canvas || canvas.width < 2 || canvas.height < 2) {
         notify({
           appId: "camera",
           title: t("camera") || "Kamera",
-          body: "Nem sikerült elindítani a fotó mentését.",
+          body: "A kamerakép még nem áll készen. Próbáld újra egy pillanat múlva.",
+          tile: "bg-rose-600",
+        });
+        return;
+      }
+
+      try {
+        await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+        const snapshot = canvas.toDataURL("image/jpeg", 0.97);
+        if (!snapshot || snapshot.length < 128) throw new Error("snapshot_failed");
+        setEditorInitialSettings({ ...liveSettings });
+        setEditorSource(snapshot);
+      } catch {
+        notify({
+          appId: "camera",
+          title: t("camera") || "Kamera",
+          body: "Nem sikerült lefagyasztani a képet.",
           tile: "bg-rose-600",
         });
       }
-    } else {
-      // Böngésző / Dev teszt módban élethű Los Santos fotó mentése a galériába
-      setTimeout(() => {
-        setIsCapturing(false);
-        const sampleUrl =
-          mode === "selfie"
-            ? "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&w=800&q=80"
-            : "https://images.unsplash.com/photo-1542751371-adc38448a05e?auto=format&fit=crop&w=800&q=80";
-
-        addPhoto({
-          id: `photo-${Date.now()}`,
-          url: sampleUrl,
-          mediaType: "image",
-          isFavourite: false,
-          createdAt: Date.now(),
-          metadata: { location: "Los Santos", mode },
-        });
-
-        setShowSavedFeedback(true);
-        setTimeout(() => setShowSavedFeedback(false), 2000);
-      }, 500);
+      return;
     }
+
+    const sampleUrl = mode === "selfie"
+      ? "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&w=800&q=80"
+      : "https://images.unsplash.com/photo-1542751371-adc38448a05e?auto=format&fit=crop&w=800&q=80";
+    setEditorInitialSettings({ ...liveSettings });
+    setEditorSource(sampleUrl);
+  };
+
+  const handleEditorSave = (settings: PhotoEditSettings) => {
+    if (!editorSource || editorSaving || isCapturing) return;
+
+    if (!isFiveM) {
+      addPhoto({
+        id: `photo-${Date.now()}`,
+        url: editorSource,
+        mediaType: "image",
+        isFavourite: false,
+        createdAt: Date.now(),
+        metadata: { location: "Los Santos", mode, editor: settings },
+      });
+      setEditorSource(null);
+      setShowSavedFeedback(true);
+      setTimeout(() => setShowSavedFeedback(false), 2000);
+      return;
+    }
+
+    pendingEditedCaptureRef.current = { source: editorSource, settings };
+    setEditorSaving(true);
+    setIsCapturing(true);
+
+    void fetchNui<{ success?: boolean; error?: string }>("camera:takePhoto").then((res) => {
+      if (!res) {
+        setIsCapturing(false);
+        setEditorSaving(false);
+        notify({
+          appId: "camera",
+          title: t("camera") || "Kamera",
+          body: "Nem sikerült elindítani a fotó feltöltését.",
+          tile: "bg-rose-600",
+        });
+      }
+    });
+  };
+
+  const handleEditorCancel = () => {
+    if (editorSaving) return;
+    pendingEditedCaptureRef.current = null;
+    setEditorSource(null);
   };
 
   // Legutóbbi fotó a thumbnailhez
@@ -367,13 +415,44 @@ export function CameraApp({ onBack }: { onBack: () => void }) {
           : undefined
       }
     >
+      {editorSource && (
+        <PhotoEditor
+          source={editorSource}
+          saving={editorSaving}
+          initialSettings={editorInitialSettings}
+          onCancel={handleEditorCancel}
+          onSave={handleEditorSave}
+        />
+      )}
+
       {/*
         MODERN FULL-SCREEN CAMERA:
         A FiveM game view kitölti a teljes telefon kijelzőt. A státuszsáv,
         a zoom és az exponáló kezelőszervek csak áttetsző overlayként ülnek rajta.
         Emiatt nincs külön fekete "kameraablak" vagy letterbox sáv.
       */}
-      {isFiveM && <FiveMGameView ref={gameViewCanvasRef} orientation={orientation} />}
+      {isFiveM && (
+        <>
+          <div
+            className="absolute inset-0"
+            style={{
+              filter: buildPhotoCssFilter(liveSettings),
+              transform: liveSettings.mirror ? "scaleX(-1)" : undefined,
+            }}
+          >
+            <FiveMGameView ref={gameViewCanvasRef} orientation={orientation} />
+          </div>
+          <div className="pointer-events-none absolute inset-0 z-[2]" style={{ backgroundImage: previewOverlayStyle(liveSettings) }} />
+          {liveSettings.vignette > 0 && (
+            <div
+              className="pointer-events-none absolute inset-0 z-[3]"
+              style={{
+                background: `radial-gradient(circle at center, transparent 38%, rgba(0,0,0,${Math.min(0.72, liveSettings.vignette / 100 * 0.68)}) 100%)`,
+              }}
+            />
+          )}
+        </>
+      )}
 
       {!isFiveM && (
         <div className="absolute inset-0 bg-[url('https://images.unsplash.com/photo-1542751371-adc38448a05e?auto=format&fit=crop&w=1200&q=80')] bg-cover bg-center transition-all duration-300">
@@ -483,6 +562,40 @@ export function CameraApp({ onBack }: { onBack: () => void }) {
           </div>
         </div>
       </div>
+
+      <div
+        className={`absolute left-3 z-[45] ${isLandscape ? "bottom-[78px]" : "bottom-[120px]"}`}
+      >
+        <button
+          type="button"
+          onClick={() => setLiveEffectsOpen((value) => !value)}
+          className={`flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[9px] font-black shadow-xl backdrop-blur-xl transition ${
+            liveEffectsOpen || liveSettings.preset !== "original"
+              ? "border-white/35 bg-white text-black"
+              : "border-white/10 bg-black/48 text-white"
+          }`}
+          title="Élő kameraeffektek"
+        >
+          ✦ Effektek
+        </button>
+      </div>
+
+      {liveEffectsOpen && (
+        <div
+          className={`absolute left-3 right-3 z-[46] ${isLandscape ? "bottom-[118px]" : "bottom-[162px]"}`}
+          onPointerDown={(event) => event.stopPropagation()}
+          onPointerMove={(event) => event.stopPropagation()}
+          onWheel={(event) => event.stopPropagation()}
+        >
+          <LivePhotoEffects
+            settings={liveSettings}
+            onChange={setLiveSettings}
+            tool={liveEffectTool}
+            onToolChange={setLiveEffectTool}
+            compact={isLandscape}
+          />
+        </div>
+      )}
 
       {/* Zoom lebegő vezérlő – a kép fölött, közvetlenül a shutter rész felett. */}
       <div

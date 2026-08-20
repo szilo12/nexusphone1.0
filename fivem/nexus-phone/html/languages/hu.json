@@ -439,5 +439,6 @@
   "writeSms": "SMS írása",
   "wrongPinAttempts": "Hibás PIN-kód! Hátralévő próbálkozások: {count}",
   "yesterday": "Tegnap",
-  "yourNumber": "A telefonszámod"
+  "yourNumber": "A telefonszámod",
+  "calculator": "Számológép"
 }

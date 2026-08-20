@@ -111,6 +111,16 @@ Config.Garage = {
     AllowVehicleTracking = true,
     AllowGarageRouting = true,
 
+    -- Automatikus járműképek. A {model} helyére a spawn/model név kerül.
+    -- Custom/add-on autóknál az Overrides táblában lehet pontos képet megadni.
+    VehicleImages = {
+        Enabled = true,
+        BaseUrl = 'https://cdn.jsdelivr.net/gh/Stuyk/gtav-image-archive/vehicles/{model}.webp',
+        Overrides = {
+            -- ['custommodel'] = 'https://sajat-cdn.hu/vehicles/custommodel.webp',
+        },
+    },
+
     -- qbx_garages és jg-advancedgarages helyszínei automatikusan olvashatók.
     -- Escrowolt / export nélküli garage scripteknél itt lehet a garage ID-k GPS pontját megadni.
     Locations = {

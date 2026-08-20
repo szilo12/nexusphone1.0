@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
-    "build": "vite build && node scripts/sync-fivem-build.js",
-    "build:fivem": "npm run build",
+    "build": "vite build",
+    "build:fivem": "node scripts/clean-fivem-dist.js && vite build && node scripts/sync-fivem-build.js",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit"

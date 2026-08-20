@@ -19,6 +19,17 @@ export default defineConfig(() => {
     },
     build: {
       cssMinify: 'lightningcss' as const,
+      // Keep the InstaSnap icon as a real file in production. In dev Vite
+      // serves the SVG as a file, while the default production behaviour
+      // inlined this small SVG into the JS bundle as a data URI. FiveM CEF
+      // can render that differently. Returning false here guarantees that
+      // dev and the FiveM build use the exact same SVG bytes.
+      assetsInlineLimit: (filePath) => {
+        if (filePath.replace(/\\/g, '/').endsWith('/src/assets/instasnap-icon.svg')) {
+          return false;
+        }
+        return undefined;
+      },
     },
     server: {
       port: 3000,

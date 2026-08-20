@@ -6,6 +6,43 @@
 local pendingGarageRequests = {}
 local garageRequestSequence = 0
 
+local function enrichCoordsLabel(coords)
+    if type(coords) ~= 'table' then return coords end
+    local x = tonumber(coords.x or coords[1])
+    local y = tonumber(coords.y or coords[2])
+    local z = tonumber(coords.z or coords[3]) or 0.0
+    if not x or not y then return coords end
+
+    local streetHash, crossingHash = GetStreetNameAtCoord(x, y, z)
+    local street = streetHash and streetHash ~= 0 and GetStreetNameFromHashKey(streetHash) or nil
+    local crossing = crossingHash and crossingHash ~= 0 and GetStreetNameFromHashKey(crossingHash) or nil
+    local zoneCode = GetNameOfZone(x, y, z)
+    local zone = zoneCode and zoneCode ~= '' and GetLabelText(zoneCode) or nil
+    if zone == 'NULL' then zone = zoneCode end
+
+    coords.street = street
+    coords.crossing = crossing
+    coords.zone = zone
+    return coords
+end
+
+local function enrichVehicle(vehicle)
+    if type(vehicle) ~= 'table' then return vehicle end
+    vehicle.coords = enrichCoordsLabel(vehicle.coords)
+    vehicle.garageCoords = enrichCoordsLabel(vehicle.garageCoords)
+    return vehicle
+end
+
+local function enrichPayload(payload)
+    if type(payload) ~= 'table' then return payload end
+    if type(payload.vehicles) == 'table' then
+        for _, vehicle in ipairs(payload.vehicles) do enrichVehicle(vehicle) end
+    end
+    if type(payload.vehicle) == 'table' then enrichVehicle(payload.vehicle) end
+    if type(payload.coords) == 'table' then payload.coords = enrichCoordsLabel(payload.coords) end
+    return payload
+end
+
 local function nextRequestId(kind)
     garageRequestSequence = garageRequestSequence + 1
     return ('garage:%s:%s:%s:%s'):format(
@@ -57,10 +94,11 @@ RegisterNUICallback('garage:locateVehicle', function(data, cb)
 end)
 
 RegisterNetEvent('nexus-phone:garage:vehiclesResult', function(requestId, payload)
-    finishRequest(requestId, payload)
+    finishRequest(requestId, enrichPayload(payload))
 end)
 
 RegisterNetEvent('nexus-phone:garage:locateResult', function(requestId, payload)
+    payload = enrichPayload(payload)
     if type(payload) == 'table' and payload.success == true and type(payload.coords) == 'table' then
         local x = tonumber(payload.coords.x or payload.coords[1])
         local y = tonumber(payload.coords.y or payload.coords[2])

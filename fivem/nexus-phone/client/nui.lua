@@ -69,6 +69,38 @@ RegisterNUICallback('camera:confirmCanvasUpload', function(data, cb)
         return
     end
 
+    local ped = PlayerPedId()
+    local location = nil
+    if ped and ped ~= 0 and DoesEntityExist(ped) then
+        local coords = GetEntityCoords(ped)
+        local streetHash, crossingHash = GetStreetNameAtCoord(coords.x, coords.y, coords.z)
+        local street = streetHash and streetHash ~= 0 and GetStreetNameFromHashKey(streetHash) or nil
+        local crossing = crossingHash and crossingHash ~= 0 and GetStreetNameFromHashKey(crossingHash) or nil
+        local zoneCode = GetNameOfZone(coords.x, coords.y, coords.z)
+        local zone = zoneCode and zoneCode ~= '' and GetLabelText(zoneCode) or nil
+        if zone == 'NULL' then zone = zoneCode end
+        location = {
+            x = coords.x + 0.0,
+            y = coords.y + 0.0,
+            z = coords.z + 0.0,
+            street = street,
+            crossing = crossing,
+            zone = zone,
+        }
+    end
+
+    local editor = type(data.editor) == 'table' and {
+        preset = tostring(data.editor.preset or 'original'):sub(1, 24),
+        exposure = tonumber(data.editor.exposure) or 0,
+        contrast = tonumber(data.editor.contrast) or 0,
+        saturation = tonumber(data.editor.saturation) or 0,
+        warmth = tonumber(data.editor.warmth) or 0,
+        fade = tonumber(data.editor.fade) or 0,
+        vignette = tonumber(data.editor.vignette) or 0,
+        rotation = tonumber(data.editor.rotation) or 0,
+        mirror = data.editor.mirror == true,
+    } or nil
+
     TriggerServerEvent('nexus-phone:camera:confirmUpload', requestId, {
         url = url,
         fileId = data.fileId,
@@ -78,7 +110,9 @@ RegisterNUICallback('camera:confirmCanvasUpload', function(data, cb)
         height = tonumber(data.height),
         orientation = data.orientation,
         mode = CameraState and CameraState.mode or 'rear',
-        fov = CameraState and CameraState.currentFov or nil
+        fov = CameraState and CameraState.currentFov or nil,
+        location = location,
+        editor = editor,
     })
 
     cb({ ok = true })

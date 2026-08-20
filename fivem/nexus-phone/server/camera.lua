@@ -23,6 +23,56 @@ local function generateRequestId()
 end
 
 --- URL biztonsági validáció
+local function clampNumber(value, minValue, maxValue, fallback)
+    value = tonumber(value)
+    if not value then return fallback end
+    if value < minValue then return minValue end
+    if value > maxValue then return maxValue end
+    return value
+end
+
+local function sanitizePhotoLocation(value)
+    if type(value) ~= 'table' then return nil end
+    local x, y, z = tonumber(value.x), tonumber(value.y), tonumber(value.z)
+    if not x or not y then return nil end
+    local function shortString(input, maxLen)
+        input = type(input) == 'string' and input or nil
+        if not input or input == '' then return nil end
+        return input:sub(1, maxLen)
+    end
+    return {
+        x = x,
+        y = y,
+        z = z,
+        street = shortString(value.street, 96),
+        crossing = shortString(value.crossing, 96),
+        zone = shortString(value.zone, 64),
+    }
+end
+
+local function sanitizePhotoEditor(value)
+    if type(value) ~= 'table' then return nil end
+    local allowedPresets = {
+        original = true, vivid = true, warm = true, cool = true,
+        mono = true, noir = true, vintage = true, cinema = true,
+    }
+    local preset = tostring(value.preset or 'original'):lower()
+    if not allowedPresets[preset] then preset = 'original' end
+    local rotation = tonumber(value.rotation) or 0
+    if rotation ~= 90 and rotation ~= 180 and rotation ~= 270 then rotation = 0 end
+    return {
+        preset = preset,
+        exposure = clampNumber(value.exposure, -55, 55, 0),
+        contrast = clampNumber(value.contrast, -55, 70, 0),
+        saturation = clampNumber(value.saturation, -100, 100, 0),
+        warmth = clampNumber(value.warmth, -70, 70, 0),
+        fade = clampNumber(value.fade, 0, 60, 0),
+        vignette = clampNumber(value.vignette, 0, 75, 0),
+        rotation = rotation,
+        mirror = value.mirror == true,
+    }
+end
+
 local function isValidMediaUrl(url)
     if type(url) ~= 'string' or #url < 10 or #url > 2048 then
         return false
@@ -250,10 +300,11 @@ RegisterNetEvent('nexus-phone:camera:confirmUpload', function(requestId, uploadR
         height = tonumber(uploadResult.height) or nil,
         isFavourite = false,
         metadata = {
-            cameraMode = uploadResult.mode or 'rear',
-            fov = uploadResult.fov or nil,
-            orientation = uploadResult.orientation or 'portrait',
-            location = uploadResult.location or nil
+            cameraMode = uploadResult.mode == 'selfie' and 'selfie' or 'rear',
+            fov = clampNumber(uploadResult.fov, 10, 120, nil),
+            orientation = uploadResult.orientation == 'landscape' and 'landscape' or 'portrait',
+            location = sanitizePhotoLocation(uploadResult.location),
+            editor = sanitizePhotoEditor(uploadResult.editor),
         }
     }
 

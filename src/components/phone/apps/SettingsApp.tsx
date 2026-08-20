@@ -103,6 +103,8 @@ const NOTIFICATION_APPS = [
   { id: "jobs", label: "Munkák" },
   { id: "garage", label: "Garázs" },
   { id: "news", label: "Hírek" },
+  { id: "calendar", label: "Naptár" },
+  { id: "notes", label: "Jegyzetek" },
   { id: "nexusstore", label: "Nexus Áruház" },
 ];
 

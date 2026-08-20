@@ -3,18 +3,20 @@ import {
   Phone,
   MessageCircle,
   MapPin,
-  Landmark,
   Briefcase,
   Warehouse,
   Camera,
   Images,
   Siren,
   Newspaper,
+  NotebookPen,
   Calendar,
   Wallet,
   Settings,
   Blocks,
   Music,
+  Flame,
+  Calculator,
   type LucideIcon,
 } from "lucide-react";
 import type { TranslationKey } from "./i18n/dictionaries";
@@ -32,11 +34,15 @@ import { SosApp } from "@/components/phone/apps/SosApp";
 import { JobsApp } from "@/components/phone/apps/JobsApp";
 import { WalletApp } from "@/components/phone/apps/WalletApp";
 import { NotesApp } from "@/components/phone/apps/NotesApp";
+import { NewsApp } from "@/components/phone/apps/NewsApp";
 import { CalendarApp } from "@/components/phone/apps/CalendarApp";
 import { NexusStoreApp } from "@/components/phone/apps/NexusStoreApp";
 import { MusicApp } from "@/components/phone/apps/MusicApp";
 import { InstaSnapApp } from "@/components/phone/apps/InstaSnapApp";
+import { MatchApp } from "@/components/phone/apps/MatchApp";
+import { CalculatorApp } from "@/components/phone/apps/CalculatorApp";
 import { NexusStoreLogo } from "@/components/phone/NexusStoreLogo";
+import { NexusBankLogo } from "@/components/phone/NexusBankLogo";
 import { InstaSnapLogo } from "@/components/phone/InstaSnapLogo";
 
 /**
@@ -69,19 +75,22 @@ export const PHONE_APPS: PhoneApp[] = [
   { id: "phone", labelKey: "calls", icon: Phone, tile: "bg-gradient-to-br from-app-green to-app-sky", iconClass: ink, screen: CallsApp },
   { id: "messages", labelKey: "messages", icon: MessageCircle, tile: "bg-gradient-to-br from-app-blue to-app-sky", iconClass: ink, screen: MessagesApp },
   { id: "maps", labelKey: "maps", icon: MapPin, tile: "bg-gradient-to-br from-app-green to-app-ink", iconClass: ink, screen: MapsApp },
-  { id: "bank", labelKey: "bank", icon: Landmark, tile: "bg-gradient-to-br from-app-blue to-app-ink", iconClass: ink, screen: BankApp },
+  { id: "bank", labelKey: "bank", icon: NexusBankLogo, tile: "nexus-bank-app-tile", iconClass: "text-white", screen: BankApp },
   { id: "jobs", labelKey: "jobs", icon: Briefcase, tile: "bg-gradient-to-br from-app-orange to-app-red", iconClass: ink, screen: JobsApp },
   { id: "garage", labelKey: "garage", icon: Warehouse, tile: "bg-gradient-to-br from-app-ink to-muted-foreground", iconClass: ink, screen: GarageApp },
   { id: "camera", labelKey: "camera", icon: Camera, tile: "bg-gradient-to-br from-app-ink to-app-blue", iconClass: ink, screen: CameraApp },
   { id: "gallery", labelKey: "gallery", icon: Images, tile: "bg-gradient-to-br from-app-sky to-app-orange", iconClass: ink, screen: GalleryApp },
   { id: "sos", labelKey: "sos", icon: Siren, tile: "bg-gradient-to-br from-app-red to-app-orange", iconClass: ink, screen: SosApp },
-  { id: "news", labelKey: "news", icon: Newspaper, tile: "bg-gradient-to-br from-app-sky to-app-blue", iconClass: ink, screen: NotesApp },
-  { id: "instasnap", labelKey: "instasnap", icon: InstaSnapLogo, tile: "bg-gradient-to-tr from-amber-500 via-pink-600 to-purple-600", iconClass: ink, screen: InstaSnapApp },
-  { id: "calendar", labelKey: "calendar", icon: Calendar, tile: "bg-gradient-to-br from-card to-muted", iconClass: "text-app-red", screen: CalendarApp },
+  { id: "news", labelKey: "news", icon: Newspaper, tile: "bg-gradient-to-br from-app-sky to-app-blue", iconClass: ink, screen: NewsApp },
+  { id: "instasnap", labelKey: "instasnap", icon: InstaSnapLogo, tile: "instasnap-app-tile", iconClass: "text-white", screen: InstaSnapApp },
+  { id: "match", labelKey: "match", icon: Flame, tile: "bg-gradient-to-br from-rose-500 via-pink-500 to-orange-400", iconClass: ink, screen: MatchApp },
+  { id: "calendar", labelKey: "calendar", icon: Calendar, tile: "bg-gradient-to-br from-white to-slate-100", iconClass: "text-app-red", screen: CalendarApp },
+  { id: "calculator", labelKey: "calculator", icon: Calculator, tile: "bg-gradient-to-br from-slate-900 via-slate-700 to-orange-500", iconClass: "text-white", screen: CalculatorApp },
+  { id: "notes", labelKey: "notes", icon: NotebookPen, tile: "bg-gradient-to-br from-amber-300 to-yellow-500", iconClass: "text-amber-950", screen: NotesApp },
   { id: "music", labelKey: "music", icon: Music, tile: "bg-gradient-to-br from-app-red to-app-ink", iconClass: ink, screen: MusicApp },
   { id: "wallet", labelKey: "wallet", icon: Wallet, tile: "bg-gradient-to-br from-app-ink to-app-green", iconClass: ink, screen: WalletApp },
   { id: "template", labelKey: "templateApp", icon: Blocks, tile: "bg-gradient-to-br from-app-orange to-app-blue", iconClass: ink, screen: TemplateApp },
-  { id: "nexusstore", labelKey: "nexusStore", icon: NexusStoreLogo, tile: "bg-gradient-to-br from-app-sky to-app-blue", iconClass: ink, screen: NexusStoreApp },
+  { id: "nexusstore", labelKey: "nexusStore", icon: NexusStoreLogo, tile: "nexus-store-app-tile", iconClass: "text-white", screen: NexusStoreApp },
   { id: "settings", labelKey: "settings", icon: Settings, tile: "bg-gradient-to-br from-muted-foreground to-app-ink", iconClass: ink, screen: SettingsApp },
 ];
 
