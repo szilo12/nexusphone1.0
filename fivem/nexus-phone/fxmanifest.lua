@@ -34,7 +34,8 @@ client_scripts {
     'client/garage.lua',
     'client/maps.lua',
     'client/match.lua',
-    'client/productivity.lua'
+    'client/productivity.lua',
+    'client/live_activities.lua'
 }
 
 server_scripts {

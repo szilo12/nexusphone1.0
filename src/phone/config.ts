@@ -25,7 +25,7 @@ export type PhoneConfig = {
    * Gyárilag telepített alkalmazások az ELSŐ telefonindításkor.
    * Bátran vegyél fel / törölj innen id-ket.
    * Lehetséges id-k: phone, messages, camera, settings, nexusstore, bank,
-   * wallet, jobs, garage, maps, sos, news, calendar, notes, music, match, template
+   * wallet, jobs, garage, maps, sos, news, calendar, calculator, clock, notes, music, match, template
    */
   defaultApps: string[];
   /** dokk (alsó sáv) appjai — max 4 */
@@ -76,6 +76,7 @@ export const PHONE_CONFIG: PhoneConfig = {
     "maps",
     "calendar",
     "calculator",
+    "clock",
     "notes",
     "news",
     "music",

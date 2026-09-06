@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Phone, PhoneOff, Mic, Volume2, User, MessageSquare, Video } from "lucide-react";
+import { Phone, PhoneOff, Mic, Volume2, User, MessageSquare, Video, Minimize2 } from "lucide-react";
 import { usePhone } from "@/phone/store";
 import { StatusBar } from "./StatusBar";
 import { fetchNui, isFiveMEnv } from "@/lib/nui";
@@ -11,20 +11,30 @@ export function CallOverlay() {
   const [speaker, setSpeaker] = useState(false);
   const [muted, setMuted] = useState(false);
   const [videoOpen, setVideoOpen] = useState(false);
+  const [minimized, setMinimized] = useState(false);
 
   useEffect(() => {
     setSpeaker(false);
     setMuted(false);
     setVideoOpen(false);
+    setMinimized(false);
   }, [callState?.callId]);
 
   useEffect(() => {
     if (!callState?.answered) {
       setVideoOpen(false);
+      setMinimized(false);
     }
   }, [callState?.answered]);
 
+  useEffect(() => {
+    const restore = () => setMinimized(false);
+    window.addEventListener("nexus-phone:call-overlay:restore", restore);
+    return () => window.removeEventListener("nexus-phone:call-overlay:restore", restore);
+  }, []);
+
   if (!callState) return null;
+  if (minimized && callState.answered) return null;
 
   const mm = String(Math.floor(callState.seconds / 60)).padStart(1, "0");
   const ss = String(callState.seconds % 60).padStart(2, "0");
@@ -89,6 +99,17 @@ export function CallOverlay() {
   return (
     <div className="absolute inset-0 z-[80] flex flex-col bg-slate-950 text-white select-none">
       <StatusBar className="text-white" />
+
+      {callState.answered && !videoOpen && (
+        <button
+          type="button"
+          onClick={() => setMinimized(true)}
+          aria-label={t("liveMinimizeCall") || "Minimize call"}
+          className="absolute right-4 top-12 z-20 grid h-9 w-9 place-items-center rounded-full bg-white/10 text-white/80 backdrop-blur-md transition active:scale-90"
+        >
+          <Minimize2 className="h-4 w-4" />
+        </button>
+      )}
 
       <div className="mt-12 flex flex-col items-center px-6 text-center">
         <div className="relative mb-6">

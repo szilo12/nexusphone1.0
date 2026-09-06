@@ -26,7 +26,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { usePhone } from "@/phone/store";
+import { usePhone, useLiveActivitiesStore } from "@/phone/store";
 import { AppScreen } from "../AppScreen";
 import { fetchNui } from "@/lib/nui";
 import { useNuiEvent } from "@/hooks/useNuiEvent";
@@ -123,6 +123,7 @@ function calculateEta(meters: number | null): string {
 
 export function MapsApp({ onBack }: { onBack: () => void }) {
   const { t, notify, appPayload, contacts, ensureConversation, sendMessage } = usePhone();
+  const { upsertActivity, updateActivity, removeActivity } = useLiveActivitiesStore();
   const [position, setPosition] = useState<GtaCoordinate | null>(null);
   const [mapConfig, setMapConfig] = useState<NexusMapRuntimeConfig>(DEFAULT_NEXUS_MAP_CONFIG);
   const [mapStyle, setMapStyle] = useState<NexusMapStyle>("render");
@@ -336,6 +337,15 @@ export function MapsApp({ onBack }: { onBack: () => void }) {
       : gtaDistance(position, coords);
 
     setActiveWaypoint({ x: coords.x, y: coords.y, name, roadDistance: roadDist || undefined });
+    const etaMinutes = roadDist && roadDist > 0 ? Math.ceil(roadDist / 850) : null;
+    upsertActivity({
+      id: "gps-primary",
+      type: "gps",
+      title: name,
+      status: "active",
+      etaSeconds: etaMinutes ? etaMinutes * 60 : null,
+      payload: { x: coords.x, y: coords.y, distanceMeters: roadDist || undefined, openApp: "maps" },
+    });
     notify({
       appId: "maps",
       title: "GPS Útvonal Indítva",
@@ -347,6 +357,7 @@ export function MapsApp({ onBack }: { onBack: () => void }) {
   const clearRoute = async () => {
     await fetchNui("maps:clearWaypoint", {});
     setActiveWaypoint(null);
+    removeActivity("gps-primary");
     notify({
       appId: "maps",
       title: "GPS Útvonal Törölve",
@@ -474,6 +485,11 @@ export function MapsApp({ onBack }: { onBack: () => void }) {
       // Update ETA with accurate road distance from GTA's travel distance native
       if (res?.roadDistance && res.roadDistance > 0) {
         setActiveWaypoint((prev) => prev ? { ...prev, roadDistance: res.roadDistance } : prev);
+        const etaMinutes = Math.ceil(res.roadDistance / 850);
+        updateActivity("gps-primary", {
+          etaSeconds: etaMinutes * 60,
+          payload: { x: activeWaypoint.x, y: activeWaypoint.y, distanceMeters: res.roadDistance, openApp: "maps" },
+        });
       }
     });
 

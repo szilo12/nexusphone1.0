@@ -4,6 +4,7 @@ import type { CallEntry, CallState } from "../types";
 import { fetchNui, isFiveMEnv } from "@/lib/nui";
 import { useNuiEvent } from "@/hooks/useNuiEvent";
 import { useNotificationsStore } from "./notificationsStore";
+import { useLiveActivitiesStore } from "./liveActivitiesStore";
 
 const now = () =>
   new Date().toLocaleTimeString("hu-HU", { hour: "2-digit", minute: "2-digit" });
@@ -44,6 +45,7 @@ export function CallsProvider({ children }: { children: ReactNode }) {
   const [callState, setCallState] = useState<CallState | null>(null);
   const callStateRef = useRef<CallState | null>(null);
   const { notify } = useNotificationsStore();
+  const { upsertActivity, removeActivity } = useLiveActivitiesStore();
   const activeDeviceRef = useRef<{ deviceId: string; phoneId?: string } | null>(null);
 
   useEffect(() => {
@@ -212,6 +214,24 @@ export function CallsProvider({ children }: { children: ReactNode }) {
     addHistoryRecord(data?.record);
     setCallState(null);
   });
+
+  useEffect(() => {
+    if (!callState?.active) {
+      removeActivity("call-primary");
+      return;
+    }
+
+    const active = callState.answered || callState.status === "active";
+    upsertActivity({
+      id: "call-primary",
+      type: "call",
+      title: callState.name || callState.number,
+      subtitle: callState.number,
+      status: active ? "active" : (callState.incoming ? "incoming" : "dialing"),
+      startedAt: active ? Date.now() - ((callState.seconds || 0) * 1000) : null,
+      payload: { number: callState.number, incoming: callState.incoming, answered: callState.answered, openApp: "phone" },
+    });
+  }, [callState?.active, callState?.name, callState?.number, callState?.incoming, callState?.answered, callState?.status, callState?.seconds, upsertActivity, removeActivity]);
 
   useEffect(() => {
     if (!callState?.answered) return;

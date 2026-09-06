@@ -15,6 +15,37 @@ local requestCooldowns = {}
 local moneyNotificationDedup = {}
 local observedBalances = {}
 
+-- A NexusRP-ben hasznalt penzmozgasi reason kodok jatekosbarat forrasnevei.
+-- A pontosabb talalatok legyenek elol, mert a kereses reszszoveg alapjan tortenik.
+local MONEY_REASON_LABELS = {
+    { 'vehicle-finance-payment', 'Járműfinanszírozás' },
+    { 'vehicle-bought-in-showroom', 'Járműkereskedés' },
+    { 'vehicle-financed-in-showroom', 'Járműkereskedés' },
+    { 'trucking-vehicle-purchase', 'Kamionkereskedés' },
+    { 'trucking vehicle purchase', 'Kamionkereskedés' },
+    { 'szilard-truckupgrade-vasarlas', 'Kamionműhely' },
+    { 'bought-player-shop', 'Játékosüzlet vásárlása' },
+    { 'shop-purchase', 'Játékosüzlet' },
+    { 'medical-shop', 'Kórházi gyógyszertár' },
+    { 'respawned-at-hospital', 'Kórházi ellátás' },
+    { 'vehicle-rental', 'Járműkölcsönző' },
+    { 'interior-builder-place', 'Ingatlan berendezése' },
+    { 'paid-depot', 'Járműtelepi kiváltás' },
+    { 'garbage-deposit', 'Közterület-fenntartás – kaució' },
+    { 'tow-paid-bail', 'Autómentők – kaució' },
+    { 'tow-received-bail', 'Fuvarozás – kaució' },
+    { 'radar fine', 'Rendőrség – traffipaxbírság' },
+    { 'paid-bills', 'Rendőrség – számla' },
+    { 'carwash', 'Autómosó' },
+    { 'customs', 'Járműműhely' },
+    { 'rig-upgrade', 'Kriptobányász fejlesztés' },
+    { 'streetrace-created', 'Utcai verseny nevezése' },
+    { 'streetrace-joined', 'Utcai verseny nevezése' },
+    { 'armored-truck', 'Páncélozott szállítás' },
+    { 'purchased ', 'Ingatlanvásárlás' },
+    { 'rent for ', 'Ingatlanbérlet' },
+}
+
 local function bankingConfig()
     return type(Config.Banking) == 'table' and Config.Banking or {}
 end
@@ -503,6 +534,13 @@ local function isUnknownMoneyReason(reasonLower)
         or reasonLower == 'not_provided' or reasonLower == 'n/a'
 end
 
+local function friendlyMoneySource(reasonLower)
+    for _, entry in ipairs(MONEY_REASON_LABELS) do
+        if reasonLower:find(entry[1], 1, true) then return entry[2] end
+    end
+    return nil
+end
+
 local function classifyMoneyChange(src, moneyType, operation, reason, direction, amount)
     local lower = tostring(reason or ''):lower()
     local notificationConfig = bankNotificationConfig()
@@ -524,8 +562,12 @@ local function classifyMoneyChange(src, moneyType, operation, reason, direction,
             unknownSalary = true
         elseif notificationConfig.DetectUnknownSalaryByJobPayment ~= false then
             local jobPayment = tonumber(profile and profile.jobPayment) or 0
+            local multiplier = math.max(1, tonumber(notificationConfig.PaycheckMultiplier) or 1)
             local incomingAmount = math.abs(math.floor(tonumber(amount) or 0))
-            unknownSalary = jobPayment > 0 and incomingAmount == math.floor(jobPayment)
+            unknownSalary = jobPayment > 0 and (
+                incomingAmount == math.floor(jobPayment)
+                or incomingAmount == math.floor(jobPayment * multiplier)
+            )
         end
     end
 
@@ -538,14 +580,14 @@ local function classifyMoneyChange(src, moneyType, operation, reason, direction,
         category = 'admin'
         title = incoming and 'Egyenleg jóváírva' or 'Egyenleg módosítva'
         description = 'Adminisztrátori módosítás'
-    elseif unknownSalary or configuredReasonMatch(lower, salaryReasons, {
+    elseif incoming and (unknownSalary or configuredReasonMatch(lower, salaryReasons, {
         'paycheck', 'salary', 'payroll', 'wage',
         'job-paycheck', 'job_paycheck', 'job salary',
         'munkabér', 'munkaber'
-    }) then
+    })) then
         category = 'salary'
-        title = 'Fizetés érkezett'
-        description = profile and profile.jobLabel and profile.jobLabel ~= '' and profile.jobLabel or 'Munkabér'
+        title = 'Megérkezett a fizetés'
+        description = 'Munkáltató: ' .. (profile and profile.jobLabel and profile.jobLabel ~= '' and profile.jobLabel or 'Ismeretlen munkahely')
     elseif containsText(lower, { 'refund', 'reimburse', 'visszatér', 'visszater' }) then
         category = 'refund'; title = 'Visszatérítés érkezett'; description = 'Visszatérítés'
     elseif containsText(lower, { 'fine', 'ticket', 'penalty', 'bírság', 'birsag' }) then
@@ -574,8 +616,13 @@ local function classifyMoneyChange(src, moneyType, operation, reason, direction,
         category = 'tip'; title = incoming and 'Borravaló érkezett' or 'Borravaló elküldve'; description = 'Borravaló'
     elseif containsText(lower, { 'gift', 'ajándék', 'ajandek' }) then
         category = 'gift'; title = incoming and 'Ajándék érkezett' or 'Ajándék elküldve'; description = 'Ajándék'
-    elseif containsText(lower, { 'purchase', 'payment', 'shop', 'store', 'buy', 'card', 'vásárlás', 'vasarlas', 'fizetés', 'fizetes' }) then
-        category = 'purchase'; title = incoming and 'Jóváírás' or 'Kártyás vásárlás'; description = 'Vásárlás'
+    elseif friendlyMoneySource(lower) and not incoming then
+        category = 'purchase'; title = 'Sikeres fizetés'; description = 'Terhelés helye: ' .. friendlyMoneySource(lower)
+    elseif containsText(lower, { 'purchase', 'payment', 'shop', 'store', 'buy', 'bought', 'card', 'vásárlás', 'vasarlas', 'fizetés', 'fizetes' }) then
+        local merchant = friendlyMoneySource(lower)
+        category = 'purchase'
+        title = incoming and 'Vásárlási jóváírás' or 'Sikeres vásárlás'
+        description = merchant and ('Vásárlás helye: ' .. merchant) or 'Kártyás vásárlás'
     else
         category = incoming and 'income' or 'expense'
         if moneyType == 'cash' then
@@ -591,6 +638,7 @@ local function classifyMoneyChange(src, moneyType, operation, reason, direction,
     end
 
     local cleaned = cleanReason(reason)
+    local friendlySource = friendlyMoneySource(lower)
     local genericReasons = {
         paycheck = true, salary = true, payroll = true, wage = true,
         refund = true, transfer = true, banktransfer = true,
@@ -601,7 +649,9 @@ local function classifyMoneyChange(src, moneyType, operation, reason, direction,
         ['external-balance-change'] = true, unknown = true,
         ['not provided'] = true, ['not_provided'] = true,
     }
-    if cleaned ~= '' and not genericReasons[cleaned:lower()] then
+    if friendlySource and category ~= 'salary' then
+        description = (direction == 'out' and 'Terhelés helye: ' or 'Forrás: ') .. friendlySource
+    elseif cleaned ~= '' and not genericReasons[cleaned:lower()] then
         description = cleaned
     end
     return category, title, description

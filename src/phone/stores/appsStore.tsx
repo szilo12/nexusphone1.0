@@ -10,7 +10,8 @@ export type GridItem =
   | { id: string; type: "app"; app: PhoneApp; span: 1 }
   | { id: string; type: "widget"; widgetType: WidgetType; span: number };
 
-const TOTAL_GRID_SLOTS = 48; // 2 pages x 24 slots per page (4 wide x 6 high)
+const GRID_SLOTS_PER_PAGE = 28; // 4 oszlop x 7 sor
+const TOTAL_GRID_SLOTS = GRID_SLOTS_PER_PAGE * 2; // 2 oldal = 56 hely
 
 export const createDefaultGridSlots = (): (GridItem | null)[] => {
   const slots: (GridItem | null)[] = Array(TOTAL_GRID_SLOTS).fill(null);
@@ -147,12 +148,25 @@ export function AppsProvider({ children }: { children: ReactNode }) {
     if (payload.deviceId && payload.deviceId !== activeDeviceId) return;
     if (payload.phoneId && activePhoneId && payload.phoneId !== activePhoneId) return;
     if (Array.isArray(payload.gridSlots)) {
-      const restored = payload.gridSlots.map((item: any) => {
+      let restored = payload.gridSlots.map((item: any) => {
         if (!item) return null;
         if (item.type === "widget") return { id: item.id, type: "widget", widgetType: item.widgetType, span: item.span || 4 } as GridItem;
         const app = PHONE_APPS.find((candidate) => candidate.id === item.id);
         return app ? ({ id: app.id, type: "app", app, span: 1 } as GridItem) : null;
       });
+
+      // Régi (4x6-os, 48 slotos) mentések migrációja az új 4x7-es rácsra.
+      // Az első oldal végére és a második oldal végére kerül egy-egy új üres sor,
+      // így a korábban a 2. oldalon lévő ikonok nem csúsznak át az 1. oldalra.
+      if (restored.length === 48) {
+        restored = [
+          ...restored.slice(0, 24),
+          ...Array(4).fill(null),
+          ...restored.slice(24, 48),
+          ...Array(4).fill(null),
+        ];
+      }
+
       while (restored.length < TOTAL_GRID_SLOTS) restored.push(null);
       setGridSlots(restored.slice(0, TOTAL_GRID_SLOTS));
     }

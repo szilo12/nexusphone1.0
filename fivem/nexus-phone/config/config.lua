@@ -67,6 +67,10 @@ Config.Banking = {
         -- összeg nem lesz automatikusan "Mentőszolgálat fizetés".
         DetectUnknownSalaryByJobPayment = true,
 
+        -- A NexusRP Qbox a munkafokozat alapfizeteset ezzel szorozza meg.
+        -- Erre azert van szukseg, mert a gyari sendPaycheck nem ad reason erteket.
+        PaycheckMultiplier = 250,
+
         -- Bővíthető ok-listák. A saját scriptjeid AddMoney/RemoveMoney hívásainál
         -- érdemes mindig beszédes reason-t átadni (pl. "paycheck", "vehicle-purchase").
         SalaryReasons = {
@@ -204,6 +208,9 @@ Config.Music = {
     maxSpeakerDistance = 15.0,
     defaultVolume = 75,
     useXSound = true,
+    -- Jármű-karosszéria és ablakok hangerőcsillapítása. Ha nem tetszik,
+    -- állítsd false-ra; ehhez nem kell fájlokat visszamásolni.
+    vehicleAcoustics = true,
 }
 
 --- Hivasrendszer es VOIP integracio.

@@ -35,6 +35,7 @@ import { PHONE_APPS, DOCK_APPS, paginate, type PhoneApp } from "@/phone/apps";
 import { useInstallStore } from "@/phone/stores/installStore";
 import { usePhone } from "@/phone/store";
 import { type GridItem, type WidgetType, moveAppInGrid } from "@/phone/stores/appsStore";
+import { usePhoneCoreStore } from "@/phone/stores/phoneCoreStore";
 
 export function HomeScreen({
   onOpen,
@@ -106,6 +107,7 @@ export function HomeScreen({
     removeFromDock,
     addToDock,
     getBadge,
+    recentApps,
   } = usePhone();
   const startPos = useRef<{ x: number; y: number } | null>(null);
 
@@ -409,6 +411,7 @@ export function HomeScreen({
   }, [pressState, moveApp, onOpen, lockLayout, t, notify]);
 
   const { isInstalled } = useInstallStore();
+  const { openApp } = usePhoneCoreStore();
   const badgeFor = (id: string) => getBadge(id);
 
   const rawGridSource = gridSlots && gridSlots.length > 0 ? gridSlots : [...(installedApps || PHONE_APPS), ...Array(34).fill(null)];
@@ -418,7 +421,7 @@ export function HomeScreen({
   );
   // Grid remains stable during drag, highlighting the target drop slot cleanly
   const grid = rawGrid;
-  const SLOTS_PER_PAGE = 24; // 4 columns x 6 rows
+  const SLOTS_PER_PAGE = 28; // 4 columns x 7 rows – az ikonrács az Alkalmazásfiók gombig ér
 
   const isSearchActive = search.trim().length > 0;
   const searchResults = isSearchActive
@@ -445,12 +448,38 @@ export function HomeScreen({
   }, [containerWidth, currentPageIndex, pageMotionControls]);
 
 
-  const drawerApps = PHONE_APPS.filter(
-    (app) =>
-      isInstalled(app.id) &&
-      t(app.labelKey).toLowerCase().includes(drawerSearch.toLowerCase()) ||
-      app.id.toLowerCase().includes(drawerSearch.toLowerCase())
+  const installedDrawerAppsBase = PHONE_APPS.filter((app) => isInstalled(app.id)).sort((a, b) =>
+    t(a.labelKey).localeCompare(t(b.labelKey))
   );
+  const drawerSearchLower = drawerSearch.trim().toLowerCase();
+  const drawerApps = installedDrawerAppsBase.filter((app) => {
+    if (!drawerSearchLower) return true;
+    const label = t(app.labelKey).toLowerCase();
+    return label.includes(drawerSearchLower) || app.id.toLowerCase().includes(drawerSearchLower);
+  });
+
+  const recentDrawerApps = recentApps
+    .map((id) => installedDrawerAppsBase.find((app) => app.id === id))
+    .filter((app): app is PhoneApp => Boolean(app));
+
+  const suggestedDrawerApps = (() => {
+    const unique = new Map<string, PhoneApp>();
+    for (const app of recentDrawerApps) {
+      if (!unique.has(app.id)) unique.set(app.id, app);
+    }
+    for (const app of installedDrawerAppsBase) {
+      if (unique.size >= 8) break;
+      if (!unique.has(app.id)) unique.set(app.id, app);
+    }
+    return Array.from(unique.values()).slice(0, 8);
+  })();
+
+  const openDrawerApp = (app: PhoneApp) => {
+    setDrawerOpen(false);
+    setDrawerSearch("");
+    if (onOpen) onOpen(app.id);
+    else openApp(app.id);
+  };
 
   const handleRemoveApp = (appId: string) => {
     removeApp(appId);
@@ -1189,112 +1218,149 @@ export function HomeScreen({
         )}
       </AnimatePresence>
 
-      {/* Android App Drawer Overlay (Alkalmazásfiók) */}
+      {/* iPhone / Samsung style installed apps drawer */}
       <AnimatePresence>
         {drawerOpen && (
           <motion.div
             initial={{ y: "100%" }}
             animate={{ y: 0 }}
             exit={{ y: "100%" }}
-            transition={{ type: "spring", damping: 28, stiffness: 280 }}
+            transition={{ type: "spring", damping: 30, stiffness: 280 }}
             drag="y"
             dragConstraints={{ top: 0 }}
-            dragElastic={0.2}
+            dragElastic={0.16}
             onDragEnd={(_, info) => {
-              if (info.offset.y > 100 || info.velocity.y > 400) {
-                setDrawerOpen(false);
-              }
+              if (info.offset.y > 110 || info.velocity.y > 420) setDrawerOpen(false);
             }}
-            className="absolute inset-0 z-50 flex flex-col bg-background/95 backdrop-blur-xl pt-10"
+            className="absolute inset-0 z-50 flex flex-col bg-[linear-gradient(180deg,rgba(243,246,251,0.98)_0%,rgba(234,239,247,0.96)_100%)] pt-7 text-slate-900 backdrop-blur-2xl"
           >
-            {/* Drawer Drag Handle */}
-            <div className="mx-auto h-1.5 w-12 rounded-full bg-muted-foreground/30 mb-3" />
+            <div className="mx-auto mb-3 h-1.5 w-14 rounded-full bg-slate-400/40" />
 
-            {/* Drawer Header & Search */}
-            <div className="px-5 mb-4">
-              <div className="flex items-center justify-between mb-3">
-                <h2 className="text-[18px] font-bold text-foreground">{t("allApps") || "Összes alkalmazás"}</h2>
-                <button
-                  type="button"
-                  onClick={() => setDrawerOpen(false)}
-                  className="rounded-full bg-muted p-1.5 text-muted-foreground hover:text-foreground"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-
-              <div className="flex items-center gap-2 rounded-2xl bg-muted/80 px-3.5 py-2.5">
-                <Search className="h-4 w-4 text-muted-foreground" />
-                <input
-                  type="text"
-                  value={drawerSearch}
-                  onChange={(e) => setDrawerSearch(e.target.value)}
-                  placeholder={t("searchApps") || "Keresés az appok között..."}
-                  className="flex-1 bg-transparent text-[14px] text-foreground focus:outline-none placeholder:text-muted-foreground"
-                  autoFocus
-                />
-                {drawerSearch && (
-                  <button type="button" onClick={() => setDrawerSearch("")}>
-                    <X className="h-4 w-4 text-muted-foreground" />
+            <div className="px-4 pb-3">
+              <div className="rounded-[30px] bg-white/88 p-4 shadow-[0_18px_54px_rgba(15,23,42,0.10)] ring-1 ring-white/75">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-[11px] font-black uppercase tracking-[0.18em] text-app-blue/90">App Library</p>
+                    <h2 className="mt-1 text-[24px] font-black leading-none text-slate-950">{t("allApps") || "Összes alkalmazás"}</h2>
+                    <p className="mt-1 text-[12px] text-slate-500">
+                      {drawerApps.length} {t("installed") || "telepített alkalmazás"} • {t("onlyInstalledShown") || "itt csak a telefonra letöltött appok jelennek meg"}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDrawerOpen(false)}
+                    className="grid h-10 w-10 place-items-center rounded-full bg-slate-100/90 text-slate-500 ring-1 ring-slate-200 transition active:scale-95"
+                  >
+                    <X className="h-4 w-4" />
                   </button>
-                )}
-              </div>
-            </div>
-
-            {/* Apps Grid */}
-            <div className="flex-1 overflow-y-auto px-5 pb-10">
-              <div className="grid grid-cols-4 gap-x-3 gap-y-5">
-                {drawerApps.map((app) => {
-                  const isOnHome = grid.some((a) => a?.id === app.id);
-                  return (
-                    <div key={`drawer-${app.id}`} className="relative flex flex-col items-center">
-                      <AppIcon
-                        app={app}
-                        onOpen={(id) => {
-                          setDrawerOpen(false);
-                          onOpen?.(id);
-                        }}
-                        badge={badgeFor(app.id)}
-                      />
-                      {!isOnHome && (
-                        <button
-                          type="button"
-                          onClick={() => addApp(app)}
-                          className="mt-1 flex items-center gap-1 rounded-full bg-app-green/90 px-2 py-0.5 text-[9px] font-bold text-white shadow hover:scale-105 active:scale-95 transition-all"
-                          title={t("addToHomeScreen") || "Hozzáadás a kezdőképernyőre"}
-                        >
-                          <Plus className="h-2.5 w-2.5 stroke-[3]" /> {t("add") || "Hozzáad"}
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-
-              {drawerApps.length === 0 && (
-                <div className="mt-12 text-center text-muted-foreground text-[14px]">
-                  {t("noResultsFor", { query: drawerSearch }) || `Nincs találat: "${drawerSearch}"`}
                 </div>
-              )}
 
-              {/* Reset layout button */}
-              <div className="mt-8 text-center">
-                <button
-                  type="button"
-                  onClick={() => {
-                    resetApps();
-                    setDrawerOpen(false);
-                  }}
-                  className="inline-flex items-center gap-2 rounded-full border border-border bg-card/80 px-4 py-2 text-[12px] font-semibold text-foreground/80 hover:bg-card hover:text-foreground transition-all"
-                >
-                  <RotateCcw className="h-3.5 w-3.5 text-app-blue" />
-                  <span>{t("resetHomeScreenLayout") || "Kezdőképernyő elrendezés visszaállítása"}</span>
-                </button>
+                <div className="mt-4 flex items-center gap-2 rounded-[22px] bg-slate-100/90 px-3.5 py-3 ring-1 ring-slate-200/80">
+                  <Search className="h-4 w-4 text-slate-400" />
+                  <input
+                    type="text"
+                    value={drawerSearch}
+                    onChange={(e) => setDrawerSearch(e.target.value)}
+                    placeholder={t("searchApps") || "Keresés a telepített alkalmazások között..."}
+                    className="flex-1 bg-transparent text-[14px] text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                    autoFocus
+                  />
+                  {drawerSearch ? (
+                    <button type="button" onClick={() => setDrawerSearch("")} className="text-slate-400 transition active:scale-95">
+                      <X className="h-4 w-4" />
+                    </button>
+                  ) : null}
+                </div>
               </div>
             </div>
 
-            {/* Home Bar */}
-            <div className="mx-auto mb-2 h-1.5 w-32 rounded-full bg-foreground/25" />
+            <div className="flex-1 overflow-y-auto px-4 pb-8">
+              {drawerSearch.length === 0 && suggestedDrawerApps.length > 0 ? (
+                <section>
+                  <div className="mb-3 flex items-center justify-between px-1">
+                    <div>
+                      <p className="text-[17px] font-black text-slate-950">{t("recentApps") || "Legutóbb használt"}</p>
+                      <p className="text-[11px] text-slate-500">{t("tapToOpen") || "Koppints a megnyitáshoz"}</p>
+                    </div>
+                    <div className="rounded-full bg-white px-2.5 py-1 text-[11px] font-bold text-slate-600 ring-1 ring-slate-200/80">{suggestedDrawerApps.length}</div>
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-3 rounded-[28px] bg-white/90 p-4 shadow-[0_14px_40px_rgba(15,23,42,0.08)] ring-1 ring-slate-200/80">
+                    {suggestedDrawerApps.map((app) => {
+                      const Icon = app.icon;
+                      const badge = badgeFor(app.id);
+                      return (
+                        <button
+                          key={`drawer-suggested-${app.id}`}
+                          type="button"
+                          onClick={() => openDrawerApp(app)}
+                          className="flex flex-col items-center gap-2 rounded-[20px] px-1 py-1.5 transition active:scale-95"
+                        >
+                          <div className={`relative flex h-14 w-14 items-center justify-center rounded-[18px] ${app.tile} shadow-[0_14px_26px_rgba(15,23,42,0.16)]`}>
+                            <Icon className={`h-7 w-7 ${app.iconClass || "text-white"}`} />
+                            {badge > 0 ? (
+                              <span className="absolute -right-1 -top-1 inline-flex min-w-[18px] items-center justify-center rounded-full bg-app-red px-1 text-[10px] font-black text-white">
+                                {badge > 99 ? "99+" : badge}
+                              </span>
+                            ) : null}
+                          </div>
+                          <span className="w-full truncate text-center text-[10px] font-semibold text-slate-700">{t(app.labelKey)}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              ) : null}
+
+              <section className={drawerSearch.length === 0 && suggestedDrawerApps.length > 0 ? "mt-5" : ""}>
+                <div className="mb-3 flex items-center justify-between px-1">
+                  <div>
+                    <p className="text-[17px] font-black text-slate-950">{t("installed") || "Telepített alkalmazások"}</p>
+                    <p className="text-[11px] text-slate-500">{t("onlyInstalledShown") || "Csak a telefonon lévő appok látszanak"}</p>
+                  </div>
+                  <div className="rounded-full bg-white px-2.5 py-1 text-[11px] font-bold text-slate-600 ring-1 ring-slate-200/80">{drawerApps.length}</div>
+                </div>
+
+                {drawerApps.length > 0 ? (
+                  <div className="rounded-[30px] bg-white/92 px-2 py-3 shadow-[0_14px_40px_rgba(15,23,42,0.08)] ring-1 ring-slate-200/80">
+                    <div className="grid grid-cols-4 gap-y-4">
+                      {drawerApps.map((app) => {
+                        const Icon = app.icon;
+                        const badge = badgeFor(app.id);
+                        return (
+                          <button
+                            key={`drawer-installed-${app.id}`}
+                            type="button"
+                            onClick={() => openDrawerApp(app)}
+                            className="flex flex-col items-center gap-2 px-1 transition active:scale-95"
+                          >
+                            <div className={`relative flex h-14 w-14 items-center justify-center rounded-[18px] ${app.tile} shadow-[0_14px_26px_rgba(15,23,42,0.15)]`}>
+                              <Icon className={`h-7 w-7 ${app.iconClass || "text-white"}`} />
+                              {badge > 0 ? (
+                                <span className="absolute -right-1 -top-1 inline-flex min-w-[18px] items-center justify-center rounded-full bg-app-red px-1 text-[10px] font-black text-white">
+                                  {badge > 99 ? "99+" : badge}
+                                </span>
+                              ) : null}
+                            </div>
+                            <span className="w-full truncate px-1 text-center text-[10px] font-semibold leading-3 text-slate-700">
+                              {t(app.labelKey)}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="rounded-[28px] bg-white/92 px-5 py-10 text-center text-[14px] text-slate-500 shadow-[0_14px_40px_rgba(15,23,42,0.08)] ring-1 ring-slate-200/80">
+                    {drawerSearch
+                      ? (t("noResultsFor", { query: drawerSearch }) || `Nincs találat: "${drawerSearch}"`)
+                      : (t("noInstalledApps") || "Nincs telepített alkalmazás.")}
+                  </div>
+                )}
+              </section>
+            </div>
+
+            <div className="mx-auto mb-2 h-1.5 w-32 rounded-full bg-slate-500/25" />
           </motion.div>
         )}
       </AnimatePresence>

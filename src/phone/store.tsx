@@ -6,6 +6,8 @@ import { ContactsProvider, useContactsStore } from "./stores/contactsStore";
 import { CallsProvider, useCallsStore } from "./stores/callsStore";
 import { MessagesProvider, useMessagesStore } from "./stores/messagesStore";
 import { NotificationsProvider, useNotificationsStore } from "./stores/notificationsStore";
+import { LiveActivitiesProvider, useLiveActivitiesStore } from "./stores/liveActivitiesStore";
+import { ClockProvider, useClockStore } from "./stores/clockStore";
 import { GalleryProvider, useGalleryStore } from "./stores/galleryStore";
 import { AppsProvider, useAppsStore } from "./stores/appsStore";
 import { BankProvider, useBankStore } from "./stores/bankStore";
@@ -23,6 +25,8 @@ export { useContactsStore } from "./stores/contactsStore";
 export { useCallsStore } from "./stores/callsStore";
 export { useMessagesStore } from "./stores/messagesStore";
 export { useNotificationsStore } from "./stores/notificationsStore";
+export { useLiveActivitiesStore } from "./stores/liveActivitiesStore";
+export { useClockStore } from "./stores/clockStore";
 export { useGalleryStore } from "./stores/galleryStore";
 export { useAppsStore } from "./stores/appsStore";
 export { useBankStore } from "./stores/bankStore";
@@ -40,7 +44,9 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
     <SettingsProvider>
       <PhoneCoreProvider>
         <NotificationsProvider>
-          <AppsProvider>
+          <LiveActivitiesProvider>
+            <ClockProvider>
+              <AppsProvider>
             <ContactsProvider>
               <CallsProvider>
                 <MessagesProvider>
@@ -60,7 +66,9 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
                 </MessagesProvider>
               </CallsProvider>
             </ContactsProvider>
-          </AppsProvider>
+              </AppsProvider>
+            </ClockProvider>
+          </LiveActivitiesProvider>
         </NotificationsProvider>
       </PhoneCoreProvider>
     </SettingsProvider>
@@ -81,6 +89,7 @@ export function usePhone() {
   const apps = useAppsStore();
   const bank = useBankStore();
   const preview = usePreviewContext();
+  const liveActivities = useLiveActivitiesStore();
 
   return useMemo(
     () => ({
@@ -104,6 +113,8 @@ export function usePhone() {
       setSoundMode: settings.setSoundMode,
       brightness: settings.brightness,
       setBrightness: settings.setBrightness,
+      backgroundBlur: settings.backgroundBlur,
+      setBackgroundBlur: settings.setBackgroundBlur,
       nexusShare: settings.nexusShare,
       setNexusShare: settings.setNexusShare,
       notificationPrivacy: settings.notificationPrivacy,
@@ -212,6 +223,13 @@ export function usePhone() {
         calls.setCallHistory(calls.callHistory.map((c) => ({ ...c, seen: true })));
       },
       clearHeadsUp: notifications.clearHeadsUp,
+
+      // Live Activities / Dynamic Island
+      liveActivities: liveActivities.activities,
+      upsertLiveActivity: liveActivities.upsertActivity,
+      updateLiveActivity: liveActivities.updateActivity,
+      removeLiveActivity: liveActivities.removeActivity,
+      clearLiveActivities: liveActivities.clearActivities,
 
       // Gallery
       photos: gallery.photos,

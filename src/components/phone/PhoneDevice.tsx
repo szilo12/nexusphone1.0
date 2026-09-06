@@ -5,6 +5,7 @@ import { LockScreen } from "./LockScreen";
 import { NotificationCenter } from "./NotificationCenter";
 import { CallOverlay } from "./CallOverlay";
 import { HeadsUpNotification } from "./HeadsUpNotification";
+import { DynamicIsland } from "./DynamicIsland";
 import { SetupWizard } from "./SetupWizard";
 import { getApp } from "@/phone/apps";
 import { getFrame } from "@/phone/frames";
@@ -28,6 +29,8 @@ export function PhoneDevice() {
         style={{ filter: currentApp === "camera" ? undefined : `brightness(${brightness}%)` }}
         className="relative h-full w-full overflow-hidden transition-[filter] duration-150"
       >
+        {!needsSetup && <DynamicIsland />}
+
         {needsSetup ? (
           <SetupWizard />
         ) : locked ? (

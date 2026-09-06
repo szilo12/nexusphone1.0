@@ -17,6 +17,7 @@ import {
   Music,
   Flame,
   Calculator,
+  AlarmClock,
   type LucideIcon,
 } from "lucide-react";
 import type { TranslationKey } from "./i18n/dictionaries";
@@ -41,6 +42,7 @@ import { MusicApp } from "@/components/phone/apps/MusicApp";
 import { InstaSnapApp } from "@/components/phone/apps/InstaSnapApp";
 import { MatchApp } from "@/components/phone/apps/MatchApp";
 import { CalculatorApp } from "@/components/phone/apps/CalculatorApp";
+import { ClockApp } from "@/components/phone/apps/ClockApp";
 import { NexusStoreLogo } from "@/components/phone/NexusStoreLogo";
 import { NexusBankLogo } from "@/components/phone/NexusBankLogo";
 import { InstaSnapLogo } from "@/components/phone/InstaSnapLogo";
@@ -86,6 +88,7 @@ export const PHONE_APPS: PhoneApp[] = [
   { id: "match", labelKey: "match", icon: Flame, tile: "bg-gradient-to-br from-rose-500 via-pink-500 to-orange-400", iconClass: ink, screen: MatchApp },
   { id: "calendar", labelKey: "calendar", icon: Calendar, tile: "bg-gradient-to-br from-white to-slate-100", iconClass: "text-app-red", screen: CalendarApp },
   { id: "calculator", labelKey: "calculator", icon: Calculator, tile: "bg-gradient-to-br from-slate-900 via-slate-700 to-orange-500", iconClass: "text-white", screen: CalculatorApp },
+  { id: "clock", labelKey: "clock", icon: AlarmClock, tile: "bg-gradient-to-br from-indigo-950 via-slate-900 to-orange-500", iconClass: "text-white", screen: ClockApp },
   { id: "notes", labelKey: "notes", icon: NotebookPen, tile: "bg-gradient-to-br from-amber-300 to-yellow-500", iconClass: "text-amber-950", screen: NotesApp },
   { id: "music", labelKey: "music", icon: Music, tile: "bg-gradient-to-br from-app-red to-app-ink", iconClass: ink, screen: MusicApp },
   { id: "wallet", labelKey: "wallet", icon: Wallet, tile: "bg-gradient-to-br from-app-ink to-app-green", iconClass: ink, screen: WalletApp },

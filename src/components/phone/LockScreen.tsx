@@ -6,6 +6,7 @@ import { getApp } from "@/phone/apps";
 import { StatusBar } from "./StatusBar";
 import { MediaNotificationCard } from "./MediaNotificationCard";
 import type { PhoneNotification } from "@/phone/types";
+import { fetchNui, isFiveMEnv } from "@/lib/nui";
 
 export function LockScreen() {
   const {
@@ -30,6 +31,16 @@ export function LockScreen() {
   const [attempts, setAttempts] = useState(0);
   const [lockoutTimer, setLockoutTimer] = useState(0);
   const [flashlightOn, setFlashlightOn] = useState(false);
+
+  const toggleFlashlight = async () => {
+    const next = !flashlightOn;
+    if (isFiveMEnv()) {
+      const response = await fetchNui<{ enabled?: boolean }>("toggleFlashlight", { toggled: next });
+      setFlashlightOn(response?.enabled ?? next);
+    } else {
+      setFlashlightOn(next);
+    }
+  };
   const [clock, setClock] = useState({ time: "", date: "" });
   const [expandedGroup, setExpandedGroup] = useState<string | null>(null);
 
@@ -391,7 +402,7 @@ export function LockScreen() {
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  setFlashlightOn(!flashlightOn);
+                  void toggleFlashlight();
                 }}
                 className={`flex h-11 w-11 items-center justify-center rounded-full backdrop-blur transition-all active:scale-90 ${
                   flashlightOn ? "bg-amber-400 text-slate-900 shadow-lg shadow-amber-400/50" : "bg-[oklch(1_0_0/18%)] hover:bg-white/20"
@@ -525,4 +536,3 @@ export function LockScreen() {
     </div>
   );
 }
-

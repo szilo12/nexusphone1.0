@@ -80,7 +80,7 @@ const mergeSecondaryMessageNotification = (existing: SecondaryPhonePeekPayload, 
 };
 
 function PhoneAppContent() {
-  const { frameId, setLocale, setFrameId, setAllowFrameChange, phoneScale } = useSettingsStore();
+  const { frameId, setLocale, setFrameId, setAllowFrameChange, phoneScale, backgroundBlur } = useSettingsStore();
   const { setPhoneNumber, activeDeviceId, openApp } = usePhoneCoreStore();
   const { setNotifications, notify, clearHeadsUp } = useNotificationsStore();
   const { setContacts } = useContactsStore();
@@ -103,6 +103,11 @@ function PhoneAppContent() {
   const frameOuterWidth = activeFrame.width + activeFrame.bezel * 2 + 8;
   const frameOuterHeight = activeFrame.height + activeFrame.bezel * 2 + 8;
   const landscapeOffset = Math.max(0, (frameOuterHeight - frameOuterWidth) / 2);
+
+  useEffect(() => {
+    if (!isFiveM) return;
+    void fetchNui("setBackgroundBlur", { value: visible ? backgroundBlur : 0 });
+  }, [backgroundBlur, isFiveM, visible]);
 
   useEffect(() => {
     const handleOrientation = (event: Event) => {

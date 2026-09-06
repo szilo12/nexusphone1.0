@@ -2,10 +2,10 @@
 export function NexusStoreLogo({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 48 48" fill="none" className={className} aria-hidden="true">
-      <path d="M12.5 17.5h23l-1.8 20a4 4 0 0 1-4 3.5H18.3a4 4 0 0 1-4-3.5l-1.8-20Z" stroke="currentColor" strokeWidth="3" strokeLinejoin="round" />
-      <path d="M18 18v-3.5a6 6 0 0 1 12 0V18" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
-      <path d="M19 32V23.5L29 32v-8.5" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="m35.2 9 .85 2.15L38.2 12l-2.15.85L35.2 15l-.85-2.15L32.2 12l2.15-.85L35.2 9Z" fill="currentColor" />
+      <rect x="10" y="14.5" width="28" height="24" rx="8" stroke="currentColor" strokeWidth="3" />
+      <path d="M17 18v-2.5C17 12.46 19.46 10 22.5 10h3c3.04 0 5.5 2.46 5.5 5.5V18" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+      <path d="M18 31V21.5l11 9.5V21.5" stroke="currentColor" strokeWidth="3.1" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="m36.2 8 .82 2.08L39.1 11l-2.08.82L36.2 13.9l-.82-2.08L33.3 11l2.08-.92L36.2 8Z" fill="currentColor" />
     </svg>
   );
 }

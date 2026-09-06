@@ -293,29 +293,32 @@ local function updateCameraTransform()
     local frameTime = GetFrameTime()
     local rotCfg = Config.Camera and Config.Camera.Rotation or {}
 
-    -- Sima játékosfordulás: a vízszintes telefon/kamera input csak egy célheadinget
-    -- állít. A ped ezt frame-enként interpolálva követi. Ha a játékos közben
-    -- normál WASD-del mozog és épp nem forgatja a telefont, átadjuk az irányítást
-    -- a GTA locomotionnak, így nincs "sínre rakott" vagy lefagyasztott érzés.
+    -- A telefon scripted kamerája alatt a GTA továbbra is a háttérben lévő
+    -- gameplay kamera irányából számolja a WASD mozgásvektort. Ha ez az irány
+    -- nincs szinkronban a telefon kamerájával, W-re a karakter oldalasan indul.
+    -- Ezért gyalog a rejtett gameplay kamerát mindig a ped/telefon irányához
+    -- igazítjuk, és a ped célheadingjét mozgás közben sem engedjük elcsúszni.
     if not IsPedInAnyVehicle(ped, false) then
         local currentHeading = GetEntityHeading(ped)
-        local moveX = GetControlNormal(0, 30)
-        local moveY = GetControlNormal(0, 31)
-        local isMoving = math.abs(moveX) > 0.05 or math.abs(moveY) > 0.05
-        local recentlyTurnedPhone = (GetGameTimer() - (CameraState.lastPlayerTurnAt or 0)) < 140
 
-        if isMoving and not recentlyTurnedPhone then
-            -- A GTA saját mozgási iránya legyen az új referencia.
+        if Config.Camera and Config.Camera.AllowMovement ~= false then
+            -- 0 fok relatív heading = a GTA mozgás alapja pontosan arra néz,
+            -- amerre a telefon/rear kamera is. Így W mindig előre visz a kép
+            -- irányába, A/D pedig valódi bal/jobb mozgás lesz a nézethez képest.
+            SetGameplayCamRelativeHeading(0.0)
+        end
+
+        if CameraState.playerTargetHeading == nil then
             CameraState.playerTargetHeading = currentHeading
-        elseif CameraState.playerTargetHeading ~= nil then
-            local targetHeading = CameraState.playerTargetHeading
-            local headingDelta = ((targetHeading - currentHeading + 540.0) % 360.0) - 180.0
-            local turnSmooth = tonumber(rotCfg.PlayerTurnSmoothing) or 10.0
-            local turnBlend = math.min(1.0, turnSmooth * frameTime)
+        end
 
-            if math.abs(headingDelta) > 0.03 then
-                SetEntityHeading(ped, (currentHeading + headingDelta * turnBlend) % 360.0)
-            end
+        local targetHeading = CameraState.playerTargetHeading
+        local headingDelta = ((targetHeading - currentHeading + 540.0) % 360.0) - 180.0
+        local turnSmooth = tonumber(rotCfg.PlayerTurnSmoothing) or 10.0
+        local turnBlend = math.min(1.0, turnSmooth * frameTime)
+
+        if math.abs(headingDelta) > 0.03 then
+            SetEntityHeading(ped, (currentHeading + headingDelta * turnBlend) % 360.0)
         end
     else
         CameraState.playerTargetHeading = nil

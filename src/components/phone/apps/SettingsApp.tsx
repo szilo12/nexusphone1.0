@@ -46,6 +46,7 @@ import {
   ShieldCheck,
   FileText,
   Cpu,
+  Layers,
 } from "lucide-react";
 import { PHONE_FRAMES } from "@/phone/frames";
 import { FlagIcon } from "@/components/phone/FlagIcon";
@@ -319,6 +320,8 @@ export function SettingsApp({ onBack }: { onBack: () => void }) {
     setSoundMode,
     brightness,
     setBrightness,
+    backgroundBlur,
+    setBackgroundBlur,
     notificationPrivacy,
     setNotificationPrivacy,
     wallpaper,
@@ -812,6 +815,17 @@ end)`;
                     <span className="text-app-blue font-bold">{brightness}%</span>
                   </div>
                   <input type="range" min="20" max="100" value={brightness} onChange={(e) => setBrightness(Number(e.target.value))} className="w-full accent-app-blue cursor-pointer" />
+                </div>
+              </Section>
+
+              <Section icon={Layers} title="Háttér elhomályosítása">
+                <div className="p-4 bg-card space-y-2">
+                  <div className="flex justify-between items-center text-[13px] font-semibold">
+                    <span>Elhomályosítás mértéke</span>
+                    <span className="text-app-blue font-bold">{backgroundBlur}%</span>
+                  </div>
+                  <input type="range" min="0" max="100" step="5" value={backgroundBlur} onChange={(e) => setBackgroundBlur(Number(e.target.value))} className="w-full accent-app-blue cursor-pointer" />
+                  <p className="text-[10px] text-muted-foreground">A telefon mögötti játékvilág elmosásának erőssége.</p>
                 </div>
               </Section>
 

@@ -25,6 +25,7 @@ import { usePhone, useMusicStore } from "@/phone/store";
 import type { PhoneNotification } from "@/phone/types";
 import { getApp } from "@/phone/apps";
 import { MediaNotificationCard } from "./MediaNotificationCard";
+import { fetchNui, isFiveMEnv } from "@/lib/nui";
 
 interface NotificationCenterProps {
   open: boolean;
@@ -344,6 +345,16 @@ export function NotificationCenter({ open, onOpen, onClose }: NotificationCenter
   const [cellular, setCellular] = useState(true);
   const [bluetooth, setBluetooth] = useState(false);
   const [flashlight, setFlashlight] = useState(false);
+
+  const toggleFlashlight = async () => {
+    const next = !flashlight;
+    if (isFiveMEnv()) {
+      const response = await fetchNui<{ enabled?: boolean }>("toggleFlashlight", { toggled: next });
+      setFlashlight(response?.enabled ?? next);
+    } else {
+      setFlashlight(next);
+    }
+  };
 
   // Stage: 1 = Compact, 2 = Expanded
   const [stage, setStage] = useState<1 | 2>(1);
@@ -677,7 +688,7 @@ export function NotificationCenter({ open, onOpen, onClose }: NotificationCenter
               <button
                 type="button"
                 onPointerDown={(e) => e.stopPropagation()}
-                onClick={() => setFlashlight(!flashlight)}
+                onClick={() => { void toggleFlashlight(); }}
                 className={`flex flex-col items-center justify-center p-2.5 rounded-2xl transition-all active:scale-90 ${
                   flashlight
                     ? "bg-amber-400 text-slate-900 shadow-lg"
@@ -723,7 +734,7 @@ export function NotificationCenter({ open, onOpen, onClose }: NotificationCenter
                 <button
                   type="button"
                   onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() => setFlashlight(!flashlight)}
+                  onClick={() => { void toggleFlashlight(); }}
                   className={`flex flex-col items-center justify-center p-2.5 rounded-2xl transition-all active:scale-90 ${
                     flashlight
                       ? "bg-amber-400 text-slate-900 shadow-lg"

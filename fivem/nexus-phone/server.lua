@@ -2477,3 +2477,133 @@ RegisterCommand('nexusphone:reset', function(_, args)
     DeleteResourceKvp(key('profile', id)); DeleteResourceKvp(key('setup', id)); DeleteResourceKvp(key('installs', id)); DeleteResourceKvp(key('layout', id)); DeleteResourceKvp(key('music', id))
     print(('^2[nexus-phone]^7 device reset: %s'):format(id))
 end, true)
+local spatialMusicOwners = {}
+
+local function musicCoords(value)
+    if type(value) == 'vector3' then return value end
+    if type(value) ~= 'table' then return nil end
+    local x, y, z = tonumber(value.x), tonumber(value.y), tonumber(value.z)
+    if not x or not y or not z then return nil end
+    return vector3(x, y, z)
+end
+
+local function xsoundReady()
+    return GetResourceState('xsound') == 'started'
+end
+
+RegisterNetEvent('nexus-phone:music:spatialPlay', function(data)
+    local src = source
+    if type(data) ~= 'table' or type(data.url) ~= 'string' or data.url == '' then return end
+    local coords = musicCoords(data.coords)
+    if not coords or not xsoundReady() then return end
+
+    local soundId = 'nexus_music_' .. tostring(src)
+    local volume = math.max(0.0, math.min(1.0, tonumber(data.volume) or 0.75))
+    local distance = (Config.Music and Config.Music.maxSpeakerDistance) or 15.0
+    local position = math.max(0, tonumber(data.position) or 0)
+    spatialMusicOwners[src] = {
+        position = position,
+        volume = volume,
+        vehicleNetId = tonumber(data.vehicleNetId) or 0,
+        openness = math.max(0, math.min(1, tonumber(data.openness) or 1))
+    }
+    exports.xsound:Destroy(-1, soundId)
+    exports.xsound:PlayUrlPos(-1, soundId, data.url, volume, coords, false)
+    exports.xsound:Distance(-1, soundId, distance)
+    if position > 0 then exports.xsound:setTimeStamp(-1, soundId, position) end
+    TriggerClientEvent('nexus-phone:music:acousticState', -1, {
+        owner = src, volume = volume,
+        vehicleNetId = spatialMusicOwners[src].vehicleNetId,
+        openness = spatialMusicOwners[src].openness
+    })
+end)
+
+RegisterNetEvent('nexus-phone:music:spatialPause', function(paused)
+    local src = source
+    if not spatialMusicOwners[src] then return end
+    if not xsoundReady() then return end
+    local soundId = 'nexus_music_' .. tostring(src)
+    if paused then exports.xsound:Pause(-1, soundId)
+    else exports.xsound:Resume(-1, soundId) end
+end)
+
+RegisterNetEvent('nexus-phone:music:spatialPosition', function(coords)
+    local src = source
+    local request = coords
+    coords = musicCoords(type(request) == 'table' and request.coords or request)
+    local state = spatialMusicOwners[src]
+    if not state or not coords or not xsoundReady() then return end
+    state.vehicleNetId = tonumber(type(request) == 'table' and request.vehicleNetId) or 0
+    state.openness = math.max(0, math.min(1, tonumber(type(request) == 'table' and request.openness) or 1))
+    exports.xsound:Position(-1, 'nexus_music_' .. tostring(src), coords)
+    TriggerClientEvent('nexus-phone:music:acousticState', -1, {
+        owner = src, volume = state.volume,
+        vehicleNetId = state.vehicleNetId, openness = state.openness
+    })
+end)
+
+RegisterNetEvent('nexus-phone:music:spatialSeek', function(position)
+    local src = source
+    if not spatialMusicOwners[src] or not xsoundReady() then return end
+    position = math.max(0, tonumber(position) or 0)
+    spatialMusicOwners[src].position = position
+    exports.xsound:setTimeStamp(-1, 'nexus_music_' .. tostring(src), position)
+end)
+
+RegisterNetEvent('nexus-phone:music:spatialVolume', function(volume)
+    local src = source
+    if not spatialMusicOwners[src] or not xsoundReady() then return end
+    volume = math.max(0, math.min(1, tonumber(volume) or 0.75))
+    spatialMusicOwners[src].volume = volume
+    exports.xsound:setVolume(-1, 'nexus_music_' .. tostring(src), volume)
+    TriggerClientEvent('nexus-phone:music:acousticState', -1, {
+        owner = src, volume = volume,
+        vehicleNetId = spatialMusicOwners[src].vehicleNetId,
+        openness = spatialMusicOwners[src].openness
+    })
+end)
+
+RegisterNetEvent('nexus-phone:music:spatialSpeaker', function(request)
+    local src = source
+    local state = spatialMusicOwners[src]
+    if not state or not xsoundReady() or type(request) ~= 'table' then return end
+
+    local soundId = 'nexus_music_' .. tostring(src)
+    local position = math.max(0, tonumber(request.position) or state.position or 0)
+    local volume = math.max(0, math.min(1, tonumber(request.volume) or state.volume or 0.75))
+    state.position = position
+
+    if request.enabled == true then
+        state.volume = volume
+        exports.xsound:setTimeStamp(-1, soundId, position)
+        exports.xsound:setVolume(-1, soundId, volume)
+        if request.playing == false then exports.xsound:Pause(-1, soundId)
+        else exports.xsound:Resume(-1, soundId) end
+        TriggerClientEvent('nexus-phone:music:acousticState', -1, {
+            owner = src, volume = volume,
+            vehicleNetId = state.vehicleNetId, openness = state.openness
+        })
+    else
+        -- A hang idővonala fut tovább, csak minden kliensen teljesen néma.
+        exports.xsound:setVolume(-1, soundId, 0.0)
+        TriggerClientEvent('nexus-phone:music:acousticState', -1, {
+            owner = src, volume = 0.0,
+            vehicleNetId = state.vehicleNetId, openness = state.openness
+        })
+    end
+end)
+
+RegisterNetEvent('nexus-phone:music:spatialStop', function()
+    local src = source
+    spatialMusicOwners[src] = nil
+    if xsoundReady() then exports.xsound:Destroy(-1, 'nexus_music_' .. tostring(src)) end
+    TriggerClientEvent('nexus-phone:music:acousticState', -1, { owner = src, clear = true })
+end)
+
+AddEventHandler('playerDropped', function()
+    local src = source
+    if not spatialMusicOwners[src] then return end
+    spatialMusicOwners[src] = nil
+    if xsoundReady() then exports.xsound:Destroy(-1, 'nexus_music_' .. tostring(src)) end
+    TriggerClientEvent('nexus-phone:music:acousticState', -1, { owner = src, clear = true })
+end)

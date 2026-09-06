@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useRef, useState, useCallback } from "react";
 import { fetchNui, isFiveMEnv } from "@/lib/nui";
 import { usePhoneCoreStore } from "./phoneCoreStore";
+import { useLiveActivitiesStore } from "./liveActivitiesStore";
 
 export type TrackType = "youtube" | "audio" | "stream";
 
@@ -200,6 +201,7 @@ const MusicContext = createContext<MusicContextType | null>(null);
 
 export function MusicProvider({ children }: { children: React.ReactNode }) {
   const { phoneNumber, activeDeviceId, activePhoneId } = usePhoneCoreStore();
+  const { upsertActivity, removeActivity } = useLiveActivitiesStore();
   const [playlists, setPlaylists] = useState<Playlist[]>(() => {
     try {
       const saved = localStorage.getItem("nexus_music_library");
@@ -233,6 +235,25 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
   // FiveM sync on mount / phone change
   useEffect(() => {
     if (isFiveMEnv()) {
+      // Telefoncsere/reset előtt a tényleges lejátszókat is állítsuk le.
+      // Pusztán a React state nullázása mellett a korábbi audio tovább szólhatott.
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.currentTime = 0;
+        audioRef.current.removeAttribute("src");
+        audioRef.current.load();
+      }
+      if (ytIframeRef.current?.contentWindow) {
+        try {
+          ytIframeRef.current.contentWindow.postMessage(
+            JSON.stringify({ event: "command", func: "stopVideo", args: [] }),
+            "*"
+          );
+        } catch {
+          // A régi iframe reset közben már megszűnhetett.
+        }
+      }
+      fetchNui("musicStop", {});
       readyRef.current = false;
       setIsPlaying(false);
       setIsMediaActive(false);
@@ -260,6 +281,28 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("message", handleMessage);
   }, [activeDeviceId, activePhoneId]);
 
+  useEffect(() => {
+    if (!isMediaActive || !currentTrack) {
+      removeActivity("music-primary");
+      return;
+    }
+
+    upsertActivity({
+      id: "music-primary",
+      type: "music",
+      title: currentTrack.title,
+      subtitle: currentTrack.artist,
+      status: isPlaying ? "playing" : "paused",
+      progress: duration > 0 ? Math.max(0, Math.min(1, playbackPosition / duration)) : null,
+      payload: {
+        artist: currentTrack.artist,
+        cover: currentTrack.cover,
+        playlistId: currentPlaylistId,
+        openApp: "music",
+      },
+    });
+  }, [isMediaActive, currentTrack, isPlaying, playbackPosition, duration, currentPlaylistId, upsertActivity, removeActivity]);
+
   // Save changes locally and to FiveM
   useEffect(() => {
     try {
@@ -283,7 +326,20 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
   // Sync spatial / NUI sound changes to FiveM
   useEffect(() => {
     if (isFiveMEnv()) {
-      fetchNui("musicSpeaker", { isSpeaker, volume: isMuted ? 0 : volume });
+      fetchNui("musicSpeaker", {
+        isSpeaker,
+        volume: isMuted ? 0 : volume,
+        position: playbackPosition,
+      });
+    }
+    // A váltás pillanatának pozícióját küldjük; a folyamatos progress nem
+    // indíthatja újra másodpercenként a térbeli lejátszást.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSpeaker]);
+
+  useEffect(() => {
+    if (isFiveMEnv() && isSpeaker) {
+      fetchNui("musicVolume", { volume: isMuted ? 0 : volume });
     }
   }, [isSpeaker, volume, isMuted]);
 
@@ -420,6 +476,7 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
           track: preparedTrack,
           isSpeaker,
           volume: isMuted ? 0 : volume,
+          position: 0,
         });
       }
     },
@@ -548,8 +605,11 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
       } else if (currentTrack?.type === "youtube") {
         sendYtCommand("seekTo", [seconds, true]);
       }
+      if (isFiveMEnv() && isSpeaker) {
+        fetchNui("musicSeek", { position: seconds });
+      }
     },
-    [currentTrack, sendYtCommand]
+    [currentTrack, sendYtCommand, isSpeaker]
   );
 
   const setVolume = useCallback((vol: number) => {
@@ -563,14 +623,8 @@ export function MusicProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const toggleSpeaker = useCallback(() => {
-    setIsSpeaker((prev) => {
-      const next = !prev;
-      if (isFiveMEnv()) {
-        fetchNui("musicSpeaker", { isSpeaker: next, volume: isMuted ? 0 : volume });
-      }
-      return next;
-    });
-  }, [volume, isMuted]);
+    setIsSpeaker((prev) => !prev);
+  }, []);
 
   const toggleShuffle = useCallback(() => {
     setIsShuffle((prev) => !prev);

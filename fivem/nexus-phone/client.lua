@@ -48,11 +48,81 @@ local function activeDeviceRequest(data)
     return payload
 end
 
+local flashlightEnabled = false
+local backgroundBlurStrength = 0
+
+local function applyBackgroundBlur()
+    if phoneOpen and backgroundBlurStrength > 0 then
+        SetTimecycleModifier('hud_def_blur')
+        SetTimecycleModifierStrength(math.min(1.0, backgroundBlurStrength / 100.0))
+    else
+        ClearTimecycleModifier()
+    end
+end
+
+local function setFlashlightEnabled(state)
+    flashlightEnabled = state == true and phoneOpen
+end
+
+CreateThread(function()
+    while true do
+        if flashlightEnabled and phoneOpen then
+            local ped = PlayerPedId()
+            local coords = GetPedBoneCoords(ped, 28422, 0.5, 0.0, 0.0)
+            local forward = GetEntityForwardVector(ped)
+            DrawSpotLightWithShadow(coords.x, coords.y, coords.z, forward.x, forward.y, forward.z,
+                255, 255, 255, 15.0, 3.0, 0.0, 50.0, 100.0, 1)
+            DrawSpotLightWithShadow(coords.x, coords.y, coords.z, forward.x, forward.y, forward.z,
+                255, 255, 255, 30.0, 10.0, 0.0, 20.0, 25.0, 1)
+            Wait(0)
+        else
+            Wait(250)
+        end
+    end
+end)
+
+-- Amíg a telefon aktív, a játékos továbbra is szabadon mozoghat,
+-- futhat, ugorhat és használhatja a világot, viszont nem támadhat.
+-- A SetNuiFocusKeepInput(true) miatt a játék inputjai továbbra is átjutnak,
+-- ezért a harci gombokat minden frame-ben külön tiltani kell.
+CreateThread(function()
+    while true do
+        if phoneOpen then
+            local playerId = PlayerId()
+
+            -- Lőfegyver / alap támadás
+            DisablePlayerFiring(playerId, true)
+            DisableControlAction(0, 24, true)   -- INPUT_ATTACK
+            DisableControlAction(0, 25, true)   -- INPUT_AIM
+            DisableControlAction(0, 257, true)  -- INPUT_ATTACK2
+
+            -- Közelharc / ütés / rúgás
+            DisableControlAction(0, 263, true)  -- INPUT_MELEE_ATTACK1
+            DisableControlAction(0, 264, true)  -- INPUT_MELEE_ATTACK2
+            DisableControlAction(0, 140, true)  -- INPUT_MELEE_ATTACK_LIGHT
+            DisableControlAction(0, 141, true)  -- INPUT_MELEE_ATTACK_HEAVY
+            DisableControlAction(0, 142, true)  -- INPUT_MELEE_ATTACK_ALTERNATE
+            DisableControlAction(0, 143, true)  -- INPUT_MELEE_BLOCK
+
+            -- Járműből történő támadások
+            DisableControlAction(0, 69, true)   -- INPUT_VEH_ATTACK
+            DisableControlAction(0, 70, true)   -- INPUT_VEH_ATTACK2
+            DisableControlAction(0, 91, true)   -- INPUT_VEH_PASSENGER_ATTACK
+            DisableControlAction(0, 92, true)   -- INPUT_VEH_PASSENGER_AIM
+
+            Wait(0)
+        else
+            Wait(250)
+        end
+    end
+end)
+
 local function setPhoneVisible(state)
     local wasOpen = phoneOpen
     phoneOpen = state
 
     if not state then
+        setFlashlightEnabled(false)
         if CleanupCamera then
             CleanupCamera('phone_closed')
         end
@@ -72,6 +142,8 @@ local function setPhoneVisible(state)
     end
 
     SetNuiFocus(state, state)
+    SetNuiFocusKeepInput(state)
+    applyBackgroundBlur()
     SendNUIMessage({ action = 'setVisible', visible = state })
 end
 
@@ -171,33 +243,137 @@ local activeMusicSoundId = nil
 local activeMusicPlaying = false
 local activeMusicSpeaker = false
 local activeMusicVolume = 0.75
+local activeMusicTrack = nil
+local activeMusicPosition = 0
+local activeMusicClockStartedAt = nil
+local acousticMusicSources = {}
+
+local function currentMusicPosition()
+    if activeMusicPlaying and activeMusicClockStartedAt then
+        return math.max(0, activeMusicPosition + (GetGameTimer() - activeMusicClockStartedAt) / 1000.0)
+    end
+    return math.max(0, activeMusicPosition)
+end
+
+local function setMusicPosition(position)
+    activeMusicPosition = math.max(0, tonumber(position) or 0)
+    activeMusicClockStartedAt = activeMusicPlaying and GetGameTimer() or nil
+end
+
+local function spatialSoundId(owner)
+    return 'nexus_music_' .. tostring(owner)
+end
+
+local function vehicleAcousticState(ped)
+    local vehicle = GetVehiclePedIsIn(ped, false)
+    if vehicle == 0 then return 0, 1.0 end
+
+    local class = GetVehicleClass(vehicle)
+    if class == 8 or class == 13 then
+        return NetworkGetNetworkIdFromEntity(vehicle), 1.0
+    end
+
+    local openness = 0.0
+    local openWindows = 0
+    for window = 0, 1 do
+        if not IsVehicleWindowIntact(vehicle, window) then openWindows = openWindows + 1 end
+    end
+    openness = math.max(openness, openWindows / 2.0)
+
+    for door = 0, 5 do
+        if GetVehicleDoorAngleRatio(vehicle, door) > 0.15 then
+            openness = math.max(openness, 0.85)
+            break
+        end
+    end
+
+    local roofState = GetConvertibleRoofState(vehicle)
+    if roofState == 1 or roofState == 2 then openness = 1.0 end
+    return NetworkGetNetworkIdFromEntity(vehicle), openness
+end
+
+local function acousticFactor(source, listenerVehicle, listenerOpen)
+    if Config.Music and Config.Music.vehicleAcoustics == false then return 1.0 end
+    if not source or not source.vehicleNetId or source.vehicleNetId == 0 then
+        return listenerVehicle ~= 0 and (0.18 + 0.72 * listenerOpen) or 1.0
+    end
+    if listenerVehicle ~= 0 and listenerVehicle == source.vehicleNetId then return 1.0 end
+
+    local sourceOpen = tonumber(source.openness) or 0
+    local sourceFactor = 0.22 + 0.73 * sourceOpen
+    if listenerVehicle == 0 then return sourceFactor end
+    local listenerFactor = 0.18 + 0.72 * listenerOpen
+    return math.max(0.04, sourceFactor * listenerFactor)
+end
+
+RegisterNetEvent('nexus-phone:music:acousticState', function(payload)
+    if type(payload) ~= 'table' or not payload.owner then return end
+    local owner = tonumber(payload.owner)
+    if not owner then return end
+    if payload.clear then acousticMusicSources[owner] = nil
+    else
+        payload.dirty = true
+        acousticMusicSources[owner] = payload
+    end
+end)
+
+CreateThread(function()
+    local lastVolumes = {}
+    while true do
+        local listenerVehicle, listenerOpen = vehicleAcousticState(PlayerPedId())
+        for owner, source in pairs(acousticMusicSources) do
+            local soundId = spatialSoundId(owner)
+            local factor = acousticFactor(source, listenerVehicle, listenerOpen)
+            local targetVolume = (tonumber(source.volume) or 0.75) * factor
+            if (source.dirty or math.abs((lastVolumes[owner] or -1) - targetVolume) > 0.015)
+                and GetResourceState('xsound') == 'started' then
+                pcall(function()
+                    if exports.xsound:soundExists(soundId) then
+                        exports.xsound:setVolumeMax(soundId, targetVolume)
+                        lastVolumes[owner] = targetVolume
+                        source.dirty = false
+                    end
+                end)
+            end
+        end
+        Wait(250)
+    end
+end)
 
 local function stopSpatialMusic()
-    if activeMusicSoundId and GetResourceState('xsound') == 'started' then
-        pcall(function()
-            exports.xsound:Destroy(activeMusicSoundId)
-        end)
-    end
+    if activeMusicSoundId then TriggerServerEvent('nexus-phone:music:spatialStop') end
     activeMusicSoundId = nil
-    activeMusicPlaying = false
+end
+
+local function startSpatialMusic()
+    if not activeMusicSpeaker or not activeMusicPlaying or not activeMusicTrack or not activeMusicTrack.url then return end
+    if GetResourceState('xsound') ~= 'started' or not Config.Music or not Config.Music.useXSound then return end
+
+    activeMusicSoundId = spatialSoundId(GetPlayerServerId(PlayerId()))
+    local synchronizedPosition = currentMusicPosition()
+    local vehicleNetId, openness = vehicleAcousticState(PlayerPedId())
+    TriggerServerEvent('nexus-phone:music:spatialPlay', {
+        url = activeMusicTrack.url,
+        volume = activeMusicVolume,
+        position = synchronizedPosition,
+        coords = GetEntityCoords(PlayerPedId()),
+        vehicleNetId = vehicleNetId,
+        openness = openness
+    })
 end
 
 RegisterNUICallback('musicPlay', function(data, cb)
     local track = data.track
+    activeMusicTrack = track
     activeMusicSpeaker = data.isSpeaker == true
     activeMusicVolume = ((tonumber(data.volume) or 75) / 100)
     activeMusicPlaying = true
+    setMusicPosition(data.position)
 
     if activeMusicSpeaker and track and track.url and GetResourceState('xsound') == 'started' and Config.Music and Config.Music.useXSound then
         stopSpatialMusic()
-        local ped = PlayerPedId()
-        local coords = GetEntityCoords(ped)
-        activeMusicSoundId = 'nexus_music_' .. GetPlayerServerId(PlayerId())
-        pcall(function()
-            local distance = Config.Music.maxSpeakerDistance or 15.0
-            exports.xsound:PlayUrlPos(activeMusicSoundId, track.url, activeMusicVolume, coords, false)
-            exports.xsound:Distance(activeMusicSoundId, distance)
-        end)
+        activeMusicPlaying = true
+        startSpatialMusic()
     else
         stopSpatialMusic()
     end
@@ -205,31 +381,81 @@ RegisterNUICallback('musicPlay', function(data, cb)
 end)
 
 RegisterNUICallback('musicPause', function(_, cb)
+    activeMusicPosition = currentMusicPosition()
     activeMusicPlaying = false
+    activeMusicClockStartedAt = nil
     if activeMusicSoundId and GetResourceState('xsound') == 'started' then
-        pcall(function() exports.xsound:Pause(activeMusicSoundId) end)
+        TriggerServerEvent('nexus-phone:music:spatialPause', true)
     end
     cb('ok')
 end)
 
 RegisterNUICallback('musicResume', function(_, cb)
     activeMusicPlaying = true
+    activeMusicClockStartedAt = GetGameTimer()
     if activeMusicSoundId and GetResourceState('xsound') == 'started' then
-        pcall(function() exports.xsound:Resume(activeMusicSoundId) end)
+        TriggerServerEvent('nexus-phone:music:spatialPause', false)
+    elseif activeMusicSpeaker then
+        startSpatialMusic()
     end
     cb('ok')
 end)
 
 RegisterNUICallback('musicStop', function(_, cb)
+    activeMusicPlaying = false
+    activeMusicPosition = 0
+    activeMusicClockStartedAt = nil
     stopSpatialMusic()
     cb('ok')
 end)
 
 RegisterNUICallback('musicSpeaker', function(data, cb)
+    local clockPosition = currentMusicPosition()
     activeMusicSpeaker = data.isSpeaker == true
     activeMusicVolume = ((tonumber(data.volume) or 75) / 100)
-    if not activeMusicSpeaker then
-        stopSpatialMusic()
+    local nuiPosition = tonumber(data.position)
+    -- A NUI reset/újrarender néha átmenetileg 0-t küld. Ilyenkor a helyi
+    -- lejátszási órát tartjuk meg, hogy a térbeli hang ne induljon újra.
+    activeMusicPosition = math.max(clockPosition, nuiPosition or 0)
+    activeMusicClockStartedAt = activeMusicPlaying and GetGameTimer() or nil
+    if activeMusicSpeaker then
+        if activeMusicSoundId then
+            TriggerServerEvent('nexus-phone:music:spatialSpeaker', {
+                enabled = true,
+                playing = activeMusicPlaying,
+                position = activeMusicPosition,
+                volume = activeMusicVolume
+            })
+        elseif activeMusicPlaying then
+            startSpatialMusic()
+        end
+    elseif not activeMusicSpeaker then
+        -- Ne semmisítsük meg: némán tovább fut, ezért visszakapcsoláskor
+        -- nincs új YouTube/xSound példány és nem indulhat elölről.
+        if activeMusicSoundId then
+            TriggerServerEvent('nexus-phone:music:spatialSpeaker', {
+                enabled = false,
+                playing = activeMusicPlaying,
+                position = activeMusicPosition,
+                volume = activeMusicVolume
+            })
+        end
+    end
+    cb('ok')
+end)
+
+RegisterNUICallback('musicVolume', function(data, cb)
+    activeMusicVolume = ((tonumber(data and data.volume) or 75) / 100)
+    if activeMusicSpeaker and activeMusicSoundId then
+        TriggerServerEvent('nexus-phone:music:spatialVolume', activeMusicVolume)
+    end
+    cb('ok')
+end)
+
+RegisterNUICallback('musicSeek', function(data, cb)
+    setMusicPosition(data and data.position)
+    if activeMusicSpeaker and activeMusicSoundId then
+        TriggerServerEvent('nexus-phone:music:spatialSeek', activeMusicPosition)
     end
     cb('ok')
 end)
@@ -238,12 +464,13 @@ end)
 CreateThread(function()
     while true do
         if activeMusicSoundId and activeMusicPlaying and activeMusicSpeaker and GetResourceState('xsound') == 'started' then
-            local ped = PlayerPedId()
-            local coords = GetEntityCoords(ped)
-            pcall(function()
-                exports.xsound:Position(activeMusicSoundId, coords)
-            end)
-            Wait(250)
+            local vehicleNetId, openness = vehicleAcousticState(PlayerPedId())
+            TriggerServerEvent('nexus-phone:music:spatialPosition', {
+                coords = GetEntityCoords(PlayerPedId()),
+                vehicleNetId = vehicleNetId,
+                openness = openness
+            })
+            Wait(500)
         else
             Wait(1000)
         end
@@ -259,6 +486,17 @@ end)
 RegisterNUICallback('close', function(_, cb)
     setPhoneVisible(false)
     cb('ok')
+end)
+
+RegisterNUICallback('toggleFlashlight', function(data, cb)
+    setFlashlightEnabled(type(data) == 'table' and data.toggled == true)
+    cb({ enabled = flashlightEnabled })
+end)
+
+RegisterNUICallback('setBackgroundBlur', function(data, cb)
+    backgroundBlurStrength = math.max(0, math.min(100, tonumber(data and data.value) or 0))
+    applyBackgroundBlur()
+    cb({ value = backgroundBlurStrength })
 end)
 
 RegisterNetEvent('nexus-phone:setNumber', function(number)
@@ -684,6 +922,9 @@ AddEventHandler('onResourceStop', function(resource)
         stopSpatialMusic()
         if phoneOpen then
             SetNuiFocus(false, false)
+            SetNuiFocusKeepInput(false)
         end
+        flashlightEnabled = false
+        ClearTimecycleModifier()
     end
 end)

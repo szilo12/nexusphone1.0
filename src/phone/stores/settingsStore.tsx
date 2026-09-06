@@ -28,6 +28,8 @@ type SettingsContextType = {
   setSoundMode: (m: SoundMode) => void;
   brightness: number;
   setBrightness: (b: number) => void;
+  backgroundBlur: number;
+  setBackgroundBlur: (value: number) => void;
   nexusShare: boolean;
   setNexusShare: (v: boolean) => void;
   notificationPrivacy: NotificationPrivacy;
@@ -117,6 +119,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const [dndMode, setDndModeState] = useState(false);
   const [soundMode, setSoundModeState] = useState<SoundMode>("ring");
   const [brightness, setBrightnessState] = useState(100);
+  const [backgroundBlur, setBackgroundBlurState] = useState(0);
   const [nexusShare, setNexusShareState] = useState(false);
   const [notificationPrivacy, setNotificationPrivacyState] = useState<NotificationPrivacy>("when_unlocked");
 
@@ -287,6 +290,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     if (typeof s.dndMode === "boolean") setDndModeState(s.dndMode);
     if (s.soundMode) setSoundModeState(s.soundMode);
     if (typeof s.brightness === "number") setBrightnessState(s.brightness);
+    if (typeof s.backgroundBlur === "number") setBackgroundBlurState(Math.max(0, Math.min(100, s.backgroundBlur)));
     if (typeof s.nexusShare === "boolean") setNexusShareState(s.nexusShare);
     if (s.notificationPrivacy) setNotificationPrivacyState(s.notificationPrivacy);
     if (s.wallpaper) setWallpaperState(s.wallpaper);
@@ -361,7 +365,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         deviceId: serverDeviceContext.deviceId,
         phoneId: serverDeviceContext.phoneId,
         settings: {
-          locale, frameId, dark, airplaneMode, dndMode, soundMode, brightness,
+          locale, frameId, dark, airplaneMode, dndMode, soundMode, brightness, backgroundBlur,
           nexusShare, notificationPrivacy, wallpaper, lockWallpaper, ringtone,
           notificationTone, ringtoneVolume, notificationVolume, phoneScale,
           pinCode, streamerMode, lockLayout, openKeybind, wifiEnabled,
@@ -373,7 +377,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       });
     }, 200);
     return () => window.clearTimeout(timer);
-  }, [serverSettingsReady, serverDeviceContext, locale, frameId, dark, airplaneMode, dndMode, soundMode, brightness, nexusShare, notificationPrivacy, wallpaper, lockWallpaper, ringtone, notificationTone, ringtoneVolume, notificationVolume, phoneScale, pinCode, streamerMode, lockLayout, openKeybind, wifiEnabled, connectedWifiId, bluetoothEnabled, connectedBluetoothId, mobileDataEnabled, hotspotEnabled, vibrationEnabled, textSize, alwaysOnDisplay, autoLockTimeout, accentColor, homeIconStyle, biometricsEnabled, batterySaver, appNotifications]);
+  }, [serverSettingsReady, serverDeviceContext, locale, frameId, dark, airplaneMode, dndMode, soundMode, brightness, backgroundBlur, nexusShare, notificationPrivacy, wallpaper, lockWallpaper, ringtone, notificationTone, ringtoneVolume, notificationVolume, phoneScale, pinCode, streamerMode, lockLayout, openKeybind, wifiEnabled, connectedWifiId, bluetoothEnabled, connectedBluetoothId, mobileDataEnabled, hotspotEnabled, vibrationEnabled, textSize, alwaysOnDisplay, autoLockTimeout, accentColor, homeIconStyle, biometricsEnabled, batterySaver, appNotifications]);
 
   const setLocale = useCallback((l: Locale) => {
     setLocaleState(l);
@@ -592,6 +596,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         setSoundMode,
         brightness,
         setBrightness,
+        backgroundBlur,
+        setBackgroundBlur: setBackgroundBlurState,
         nexusShare,
         setNexusShare,
         notificationPrivacy,
